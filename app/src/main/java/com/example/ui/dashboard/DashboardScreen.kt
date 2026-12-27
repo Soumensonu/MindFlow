@@ -90,10 +90,13 @@ import com.example.R
 import com.example.data.local.FolderEntity
 import com.example.data.local.MindMapEntity
 import com.example.data.media.ImageAttachmentStorage
+import com.example.data.network.GeminiApiClient
 import com.example.data.repository.MindFlowRepository
 import com.example.data.repository.MindMapCardSummary
+import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
 import com.example.domain.backup.MindFlowBackupManager
+import com.example.ui.canvas.AiGenerateMapDialog
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.MindFlowTheme
 import com.example.ui.viewmodel.DashboardTab
@@ -111,6 +114,8 @@ fun DashboardScreen(
     imageStorage: ImageAttachmentStorage,
     backupManager: MindFlowBackupManager,
     appLockManager: AppLockManager,
+    aiConfigStorage: AiConfigStorage,
+    geminiClient: GeminiApiClient,
     onOpenMap: (Long) -> Unit,
     onOpenAiImport: () -> Unit,
 ) {
@@ -120,6 +125,7 @@ fun DashboardScreen(
     val scope = rememberCoroutineScope()
 
     var showNewMapDialog by remember { mutableStateOf(false) }
+    var showAiGenerateDialog by remember { mutableStateOf(false) }
     var mapToRename by remember { mutableStateOf<MindMapEntity?>(null) }
     var mapToDelete by remember { mutableStateOf<MindMapEntity?>(null) }
     var mapToMove by remember { mutableStateOf<MindMapEntity?>(null) }
@@ -163,7 +169,7 @@ fun DashboardScreen(
                             .padding(end = 2.dp)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenAiImport)
+                            .clickable(onClick = { showAiGenerateDialog = true })
                             .testTag("dashboard_ai_import_button"),
                     ) {
                         Row(
@@ -281,6 +287,7 @@ fun DashboardScreen(
                     imageStorage = imageStorage,
                     backupManager = backupManager,
                     appLockManager = appLockManager,
+                    aiConfigStorage = aiConfigStorage,
                     onShowMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     },
@@ -528,6 +535,21 @@ fun DashboardScreen(
                 folderToDelete = null
                 viewModel.onDeleteFolder(folder.id)
             },
+        )
+    }
+
+    if (showAiGenerateDialog) {
+        AiGenerateMapDialog(
+            geminiClient = geminiClient,
+            onMapGenerated = { doc ->
+                showAiGenerateDialog = false
+                scope.launch {
+                    val newId = repository.importMindMapAsNewMap(doc)
+                    onOpenMap(newId)
+                }
+            },
+            onOpenOfflineImportHub = onOpenAiImport,
+            onDismiss = { showAiGenerateDialog = false },
         )
     }
 }

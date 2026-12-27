@@ -6,6 +6,7 @@ import com.example.data.local.MindFlowDatabase
 import com.example.data.local.MindMapEntity
 import com.example.data.local.NodeChecklistItemEntity
 import com.example.data.local.NodeEntity
+import com.example.data.local.NodeGroupEntity
 import com.example.data.local.NodeLinkEntity
 import com.example.data.media.ImageAttachmentStorage
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,7 @@ class MindFlowBackupManager(
     private val nodeDao = database.nodeDao()
     private val checklistDao = database.nodeChecklistDao()
     private val linkDao = database.nodeLinkDao()
+    private val groupDao = database.nodeGroupDao()
 
     suspend fun writeBackupZip(outputStream: OutputStream): BackupExportSummary =
         withContext(Dispatchers.IO) {
@@ -75,15 +77,17 @@ class MindFlowBackupManager(
                 val nodes: List<NodeEntity>,
                 val checklists: List<NodeChecklistItemEntity>,
                 val links: List<NodeLinkEntity>,
+                val groups: List<NodeGroupEntity>,
             )
 
-            val (folders, maps, nodes, checklists, links) = database.withTransaction {
+            val (folders, maps, nodes, checklists, links, groups) = database.withTransaction {
                 ExportSnapshot(
                     folders = folderDao.getAllFolders(),
                     maps = mapDao.getAllMaps(),
                     nodes = nodeDao.getAllNodes(),
                     checklists = checklistDao.getAllChecklistItems(),
                     links = linkDao.getAllLinks(),
+                    groups = groupDao.getAllGroups(),
                 )
             }
 
@@ -129,6 +133,10 @@ class MindFlowBackupManager(
                             put("createdAt", m.createdAt)
                             put("updatedAt", m.updatedAt)
                             if (m.folderId != null) put("folderId", m.folderId)
+                            put("autoNumbering", m.autoNumbering)
+                            put("showSumRollup", m.showSumRollup)
+                            put("handDrawnStyle", m.handDrawnStyle)
+                            put("animatedConnectors", m.animatedConnectors)
                         })
                     }
                 })
@@ -153,6 +161,10 @@ class MindFlowBackupManager(
                             n.imagePath?.let { archiveNameByPath[it] }?.let { put("imageArchiveName", it) }
                             put("iconEmoji", n.iconEmoji)
                             put("tagsJson", n.tagsJson)
+                            if (n.numericValue != null) put("numericValue", n.numericValue)
+                            put("numericUnit", n.numericUnit)
+                            if (n.linkedMapId != null) put("linkedMapId", n.linkedMapId)
+                            if (n.linkedNodeId != null) put("linkedNodeId", n.linkedNodeId)
                         })
                     }
                 })
@@ -177,6 +189,19 @@ class MindFlowBackupManager(
                             put("label", l.label)
                             put("lineStyle", l.lineStyle)
                             put("colorHex", l.colorHex)
+                        })
+                    }
+                })
+
+                put("groups", JSONArray().apply {
+                    groups.forEach { g ->
+                        put(JSONObject().apply {
+                            put("mapId", g.mapId)
+                            put("type", g.type)
+                            put("memberNodeIdsJson", g.memberNodeIdsJson)
+                            put("label", g.label)
+                            put("colorHex", g.colorHex)
+                            put("style", g.style)
                         })
                     }
                 })
@@ -299,6 +324,7 @@ class MindFlowBackupManager(
         val nodesArr = manifest.optJSONArray("nodes") ?: JSONArray()
         val checklistsArr = manifest.optJSONArray("checklists") ?: JSONArray()
         val linksArr = manifest.optJSONArray("links") ?: JSONArray()
+        val groupsArr = manifest.optJSONArray("groups") ?: JSONArray()
 
         // First write restored image files with fresh UUID names into internal filesDir/mindflow_images/
         val newPathByArchiveName = mutableMapOf<String, String>()
@@ -346,6 +372,10 @@ class MindFlowBackupManager(
                         createdAt = m.optLong("createdAt", System.currentTimeMillis()),
                         updatedAt = m.optLong("updatedAt", System.currentTimeMillis()),
                         folderId = mappedFolderId,
+                        autoNumbering = m.optBoolean("autoNumbering", false),
+                        showSumRollup = m.optBoolean("showSumRollup", false),
+                        handDrawnStyle = m.optBoolean("handDrawnStyle", false),
+                        animatedConnectors = m.optBoolean("animatedConnectors", false),
                     )
                 )
                 mapIdMap[oldId] = newId
@@ -356,6 +386,8 @@ class MindFlowBackupManager(
                 val oldId: Long,
                 val oldMapId: Long,
                 val oldParentId: Long?,
+                val oldLinkedMapId: Long?,
+                val oldLinkedNodeId: Long?,
                 val entity: NodeEntity,
             )
 
@@ -368,12 +400,17 @@ class MindFlowBackupManager(
                 val oldParentId = if (n.has("parentId") && !n.isNull("parentId")) n.optLong("parentId") else null
                 val imgArchive = n.optString("imageArchiveName", "").takeIf { it.isNotEmpty() }
                 val restoredImagePath = imgArchive?.let { newPathByArchiveName[it] }
+                val numericVal = if (n.has("numericValue") && !n.isNull("numericValue")) n.optDouble("numericValue") else null
+                val oldLinkedMap = if (n.has("linkedMapId") && !n.isNull("linkedMapId")) n.optLong("linkedMapId") else null
+                val oldLinkedNode = if (n.has("linkedNodeId") && !n.isNull("linkedNodeId")) n.optLong("linkedNodeId") else null
 
                 rawNodes.add(
                     RawNodeRecord(
                         oldId = oldId,
                         oldMapId = oldMapId,
                         oldParentId = oldParentId,
+                        oldLinkedMapId = oldLinkedMap,
+                        oldLinkedNodeId = oldLinkedNode,
                         entity = NodeEntity(
                             id = 0L,
                             mapId = newMapId,
@@ -392,6 +429,8 @@ class MindFlowBackupManager(
                             imagePath = restoredImagePath,
                             iconEmoji = n.optString("iconEmoji", ""),
                             tagsJson = n.optString("tagsJson", "[]"),
+                            numericValue = numericVal,
+                            numericUnit = n.optString("numericUnit", ""),
                         ),
                     )
                 )
@@ -413,6 +452,20 @@ class MindFlowBackupManager(
                 val newId = nodeDao.insertNode(rec.entity.copy(parentId = mappedParentId))
                 nodeIdMap[rec.oldId] = newId
                 childrenByOldParent[rec.oldId].orEmpty().forEach { queue.add(it) }
+            }
+
+            // Remap inter-map deep-link targets once every map & node has its new ID
+            rawNodes.forEach { rec ->
+                val newSelfId = nodeIdMap[rec.oldId] ?: return@forEach
+                val newTargetMap = rec.oldLinkedMapId?.let { mapIdMap[it] }
+                val newTargetNode = rec.oldLinkedNodeId?.let { nodeIdMap[it] }
+                if (newTargetMap != null && newTargetNode != null) {
+                    nodeDao.getNodeById(newSelfId)?.let { inserted ->
+                        nodeDao.updateNode(
+                            inserted.copy(linkedMapId = newTargetMap, linkedNodeId = newTargetNode)
+                        )
+                    }
+                }
             }
 
             val checklistBatch = mutableListOf<NodeChecklistItemEntity>()
@@ -456,6 +509,35 @@ class MindFlowBackupManager(
                 linkDao.insertLinks(linkBatch)
             }
 
+            val groupBatch = mutableListOf<NodeGroupEntity>()
+            for (i in 0 until groupsArr.length()) {
+                val g = groupsArr.optJSONObject(i) ?: continue
+                val newMapId = mapIdMap[g.optLong("mapId")] ?: continue
+                val rawIds = g.optString("memberNodeIdsJson", "[]")
+                val mappedIds = JSONArray()
+                runCatching { JSONArray(rawIds) }.getOrNull()?.let { arr ->
+                    for (j in 0 until arr.length()) {
+                        nodeIdMap[arr.optLong(j)]?.let { mappedIds.put(it) }
+                    }
+                }
+                if (mappedIds.length() > 0) {
+                    groupBatch.add(
+                        NodeGroupEntity(
+                            id = 0L,
+                            mapId = newMapId,
+                            type = g.optString("type", "BOUNDARY"),
+                            memberNodeIdsJson = mappedIds.toString(),
+                            label = g.optString("label", ""),
+                            colorHex = g.optString("colorHex", "#6366F1"),
+                            style = g.optString("style", "DASHED"),
+                        )
+                    )
+                }
+            }
+            if (groupBatch.isNotEmpty()) {
+                groupDao.insertGroups(groupBatch)
+            }
+
             BackupRestoreSummary(
                 folderCount = folderIdMap.size,
                 mapCount = mapIdMap.size,
@@ -483,7 +565,7 @@ class MindFlowBackupManager(
 
     companion object {
         private const val BACKUP_FORMAT_TAG = "mindflow_backup"
-        private const val BACKUP_FORMAT_VERSION = 1
+        private const val BACKUP_FORMAT_VERSION = 2
         private const val MANIFEST_ENTRY_NAME = "backup_manifest.json"
         private const val MAX_SINGLE_ENTRY_BYTES = 16L * 1024L * 1024L // 16 MB per entry
         private const val MAX_TOTAL_BACKUP_BYTES = 128L * 1024L * 1024L // 128 MB archive cap

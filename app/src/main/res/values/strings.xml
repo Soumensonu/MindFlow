@@ -190,7 +190,7 @@
     <string name="settings_storage_title">Offline Image Storage</string>
     <string name="settings_clean_images">Clean unused</string>
     <string name="settings_section_about">About</string>
-    <string name="settings_privacy_badge">100% Offline • Zero Internet Permissions</string>
+    <string name="settings_privacy_badge">Offline-Core • Optional AI &amp; OTA Updates</string>
     <string name="lock_title">MindFlow Locked</string>
     <string name="lock_subtitle">Enter your 4-digit PIN to continue</string>
     <string name="lock_wrong_pin">Incorrect PIN. Try again.</string>
@@ -206,4 +206,85 @@
     <string name="restore_replace_confirm_title">Replace all existing data?</string>
     <string name="restore_replace_confirm_message">This will remove all current folders and maps and replace them with the backup contents inside a single safe transaction.</string>
     <string name="splash_tagline">Think • Map • Flow</string>
+
+    <!-- Group 6: Matrix, Modes, Mini-Map, Math, Grouping & Inter-Map Links -->
+    <string name="matrix_add_column">Add Column</string>
+    <string name="matrix_empty_hint">No items yet</string>
+    <string name="cd_jump_linked_map">Open linked map node</string>
+    <string name="mode_presentation">Presentation</string>
+    <string name="mode_zen">Zen Focus</string>
+    <string name="action_exit_mode">Exit</string>
+    <string name="action_prev">Prev</string>
+    <string name="action_next">Next</string>
+    <string name="action_finish">Finish</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_start">Start</string>
+    <string name="action_reset">Reset</string>
+    <string name="cd_toggle_minimap">Toggle mini-map navigator</string>
+    <string name="label_minimap">Mini-Map</string>
+    <string name="action_ai_short">AI</string>
+    <string name="action_group">Group</string>
+    <string name="action_lock_layout">Lock Layout</string>
+    <string name="action_unlock_layout">Unlock Layout</string>
+    <string name="canvas_locked_hint">Layout locked • Pan, zoom &amp; view only</string>
+    <string name="toggle_auto_numbering">Auto-Numbering (1.1, 1.2)</string>
+    <string name="toggle_sum_rollup">Numeric SUM Roll-up</string>
+    <string name="toggle_hand_drawn">Hand-Drawn Style</string>
+    <string name="toggle_animated_connectors">Animated Cross-Links</string>
+    <string name="search_replace_hint">Replace with…</string>
+    <string name="action_replace">Replace</string>
+    <string name="action_replace_all">Replace All</string>
+    <string name="sheet_details_math">Numeric Value (SUM Roll-up)</string>
+    <string name="sheet_details_math_value">Value</string>
+    <string name="sheet_details_math_unit">Unit (e.g. $, hrs)</string>
+    <string name="sheet_group_title">Visual Group</string>
+    <string name="sheet_group_member_count">%1$d node(s) selected</string>
+    <string name="sheet_group_label_hint">Group label (optional)</string>
+    <string name="sheet_group_existing">Existing Groups</string>
+    <string name="sheet_intermap_title">Link to Another Map</string>
+    <string name="action_clear_link">Clear Link</string>
+    <string name="sheet_intermap_pick_map">Choose Target Map</string>
+    <string name="sheet_intermap_pick_node">Choose Target Node</string>
+    <string name="action_change_link">Change Link</string>
+    <string name="action_link_another_map">Link Map Node</string>
+    <string name="action_jump">Jump</string>
+
+    <!-- Group 6: Built-In Gemini AI -->
+    <string name="ai_generate_map_title">Generate Map with AI</string>
+    <string name="ai_generate_map_subtitle">Uses your encrypted Gemini API key stored on this device.</string>
+    <string name="ai_generate_map_hint">Describe a topic, project, or study plan…</string>
+    <string name="ai_status_thinking">Generating with Gemini…</string>
+    <string name="ai_use_offline_hub_instead">Use Offline AI JSON Import Hub instead</string>
+    <string name="ai_action_generate">Generate</string>
+    <string name="ai_expand_node_title">AI Expand Node</string>
+    <string name="ai_action_suggest_children">Suggest Children</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_regenerate">Regenerate</string>
+    <string name="ai_action_attach_selected">Attach Selected (%1$d)</string>
+    <string name="ai_summarize_branch_title">AI Branch Summary</string>
+    <string name="ai_action_summarize">Summarize</string>
+    <string name="ai_save_to_note">Save to Note</string>
+    <string name="ai_add_callout">Add Callout</string>
+
+    <!-- Group 6: Settings AI & OTA Updates -->
+    <string name="settings_section_ai">Built-In Gemini AI (Optional)</string>
+    <string name="settings_ai_key_desc">Encrypted locally with Android Keystore (AES-256-GCM). Sent only to Gemini API via header.</string>
+    <string name="settings_ai_key_saved_hint">Saved key: %1$s</string>
+    <string name="settings_ai_key_label">Gemini API Key</string>
+    <string name="cd_toggle_key_visibility">Toggle API key visibility</string>
+    <string name="settings_ai_key_saved_toast">Gemini API key encrypted &amp; saved</string>
+    <string name="settings_ai_key_cleared_toast">Gemini API key removed</string>
+    <string name="action_clear_key">Clear Key</string>
+    <string name="settings_ai_model_label">Gemini Model</string>
+    <string name="settings_ai_model_custom">Custom model ID</string>
+    <string name="settings_check_updates">Check for Updates</string>
+    <string name="settings_check_updates_desc">Checks GitHub Releases (Soumensonu/MindFlow)</string>
+    <string name="update_checking">Checking GitHub Releases…</string>
+    <string name="update_up_to_date">You are up to date (v%1$s)</string>
+    <string name="update_available_title">Update Available: v%1$s</string>
+    <string name="update_no_notes">No release notes provided.</string>
+    <string name="update_downloading">Downloading APK update…</string>
+    <string name="update_open_browser">Open in Browser</string>
+    <string name="update_allow_install_hint">Please allow installing unknown apps for MindFlow, then tap Install again.</string>
+    <string name="update_download_install">Download &amp; Install</string>
 </resources>

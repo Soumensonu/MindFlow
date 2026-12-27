@@ -2,6 +2,7 @@ package com.example.ui.navigation
 
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -10,7 +11,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.media.ImageAttachmentStorage
+import com.example.data.network.GeminiApiClient
 import com.example.data.repository.MindFlowRepository
+import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
 import com.example.domain.backup.MindFlowBackupManager
 import com.example.ui.canvas.CanvasScreen
@@ -25,13 +28,17 @@ import com.example.ui.viewmodel.DashboardViewModelFactory
 
 object MindFlowRoutes {
     const val DASHBOARD = "dashboard"
-    const val CANVAS = "canvas/{mapId}"
     const val ARG_MAP_ID = "mapId"
+    const val ARG_FOCUS_NODE_ID = "focusNodeId"
+    const val CANVAS = "canvas/{$ARG_MAP_ID}?$ARG_FOCUS_NODE_ID={$ARG_FOCUS_NODE_ID}"
     const val ARG_NODE_ID = "nodeId"
     const val ARG_NODE_TEXT = "nodeText"
     const val AI_IMPORT = "ai_import?$ARG_MAP_ID={$ARG_MAP_ID}&$ARG_NODE_ID={$ARG_NODE_ID}&$ARG_NODE_TEXT={$ARG_NODE_TEXT}"
 
-    fun canvasRoute(mapId: Long): String = "canvas/$mapId"
+    fun canvasRoute(mapId: Long, focusNodeId: Long? = null): String {
+        val focus = focusNodeId ?: -1L
+        return "canvas/$mapId?$ARG_FOCUS_NODE_ID=$focus"
+    }
 
     fun aiImportRoute(
         sourceMapId: Long? = null,
@@ -51,8 +58,25 @@ fun MindFlowNavGraph(
     imageStorage: ImageAttachmentStorage,
     backupManager: MindFlowBackupManager,
     appLockManager: AppLockManager,
+    aiConfigStorage: AiConfigStorage,
+    geminiClient: GeminiApiClient,
+    pendingDeepLink: Pair<Long, Long>? = null,
+    onConsumeDeepLink: () -> Unit = {},
 ) {
     val navController = rememberNavController()
+
+    LaunchedEffect(pendingDeepLink) {
+        val target = pendingDeepLink ?: return@LaunchedEffect
+        navController.navigate(
+            MindFlowRoutes.canvasRoute(
+                mapId = target.first,
+                focusNodeId = target.second.takeIf { it > 0L },
+            )
+        ) {
+            launchSingleTop = true
+        }
+        onConsumeDeepLink()
+    }
 
     NavHost(
         navController = navController,
@@ -68,6 +92,8 @@ fun MindFlowNavGraph(
                 imageStorage = imageStorage,
                 backupManager = backupManager,
                 appLockManager = appLockManager,
+                aiConfigStorage = aiConfigStorage,
+                geminiClient = geminiClient,
                 onOpenMap = { mapId ->
                     navController.navigate(MindFlowRoutes.canvasRoute(mapId)) {
                         launchSingleTop = true
@@ -86,10 +112,15 @@ fun MindFlowNavGraph(
             arguments = listOf(
                 navArgument(MindFlowRoutes.ARG_MAP_ID) {
                     type = NavType.LongType
-                }
+                },
+                navArgument(MindFlowRoutes.ARG_FOCUS_NODE_ID) {
+                    type = NavType.LongType
+                    defaultValue = -1L
+                },
             ),
         ) { backStackEntry ->
             val mapId = backStackEntry.arguments?.getLong(MindFlowRoutes.ARG_MAP_ID) ?: return@composable
+            val rawFocus = backStackEntry.arguments?.getLong(MindFlowRoutes.ARG_FOCUS_NODE_ID) ?: -1L
             val canvasViewModel: CanvasViewModel = viewModel(
                 key = "canvas_$mapId",
                 factory = CanvasViewModelFactory(mapId, repository),
@@ -97,6 +128,8 @@ fun MindFlowNavGraph(
             CanvasScreen(
                 viewModel = canvasViewModel,
                 imageStorage = imageStorage,
+                geminiClient = geminiClient,
+                initialFocusNodeId = rawFocus.takeIf { it > 0L },
                 onBack = { navController.popBackStack() },
                 onOpenAiImport = { selectedNodeId, selectedNodeText ->
                     navController.navigate(
@@ -107,6 +140,17 @@ fun MindFlowNavGraph(
                         )
                     ) {
                         launchSingleTop = true
+                    }
+                },
+                onJumpToMapNode = { targetMapId, targetNodeId ->
+                    if (targetMapId == mapId) {
+                        canvasViewModel.focusDeepLinkNode(targetNodeId)
+                    } else {
+                        navController.navigate(
+                            MindFlowRoutes.canvasRoute(targetMapId, targetNodeId)
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
                 },
             )
@@ -147,12 +191,10 @@ fun MindFlowNavGraph(
                 ),
             )
 
-            // Share the originating CanvasViewModel so attaching a sub-branch integrates cleanly
-            // with the exact same 30-step Undo/Redo manager in one tap!
             val sourceCanvasEntry = remember(backStackEntry, sourceMapId) {
                 if (sourceMapId != null) {
                     navController.previousBackStackEntry?.takeIf {
-                        it.destination.route == MindFlowRoutes.CANVAS &&
+                        it.destination.route?.startsWith("canvas/") == true &&
                             it.arguments?.getLong(MindFlowRoutes.ARG_MAP_ID) == sourceMapId
                     }
                 } else {

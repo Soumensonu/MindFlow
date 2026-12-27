@@ -247,6 +247,46 @@ private fun LayoutDiagramThumbnail(
                 pill(w * 0.86f, h * 0.5f, w * 0.18f, h * 0.20f, branchC)
                 pill(w * 0.86f, h * 0.17f, w * 0.20f, h * 0.18f, branchC)
             }
+
+            MapLayoutType.FISHBONE -> {
+                // Horizontal spine leading right to problem head
+                drawLine(rootColor.copy(alpha = 0.85f), Offset(w * 0.08f, h * 0.5f), Offset(w * 0.78f, h * 0.5f), strokeWidth = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                // Angled cause ribs
+                drawLine(branchA, Offset(w * 0.30f, h * 0.18f), Offset(w * 0.42f, h * 0.5f), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(branchB, Offset(w * 0.46f, h * 0.82f), Offset(w * 0.58f, h * 0.5f), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(branchC, Offset(w * 0.56f, h * 0.18f), Offset(w * 0.68f, h * 0.5f), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                pill(w * 0.84f, h * 0.5f, w * 0.24f, h * 0.28f, rootColor)
+                pill(w * 0.24f, h * 0.17f, w * 0.26f, h * 0.18f, branchA)
+                pill(w * 0.40f, h * 0.83f, w * 0.26f, h * 0.18f, branchB)
+                pill(w * 0.54f, h * 0.17f, w * 0.26f, h * 0.18f, branchC)
+            }
+
+            MapLayoutType.BRACE_MAP -> {
+                // Curly brace path connecting root to children
+                val brace = Path().apply {
+                    moveTo(w * 0.44f, h * 0.18f)
+                    cubicTo(w * 0.36f, h * 0.18f, w * 0.40f, h * 0.5f, w * 0.32f, h * 0.5f)
+                    cubicTo(w * 0.40f, h * 0.5f, w * 0.36f, h * 0.82f, w * 0.44f, h * 0.82f)
+                }
+                drawPath(brace, color = rootColor.copy(alpha = 0.8f), style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
+                pill(w * 0.18f, h * 0.5f, w * 0.26f, h * 0.28f, rootColor)
+                pill(w * 0.66f, h * 0.18f, w * 0.38f, h * 0.19f, branchA)
+                pill(w * 0.66f, h * 0.5f, w * 0.38f, h * 0.19f, branchB)
+                pill(w * 0.66f, h * 0.82f, w * 0.38f, h * 0.19f, branchC)
+            }
+
+            MapLayoutType.MATRIX -> {
+                // Clean 2D table cells
+                pill(w * 0.20f, h * 0.22f, w * 0.28f, h * 0.20f, branchA)
+                pill(w * 0.54f, h * 0.22f, w * 0.30f, h * 0.20f, rootColor.copy(alpha = 0.35f))
+                pill(w * 0.86f, h * 0.22f, w * 0.24f, h * 0.20f, rootColor.copy(alpha = 0.25f))
+                pill(w * 0.20f, h * 0.51f, w * 0.28f, h * 0.20f, branchB)
+                pill(w * 0.54f, h * 0.51f, w * 0.30f, h * 0.20f, branchB.copy(alpha = 0.35f))
+                pill(w * 0.86f, h * 0.51f, w * 0.24f, h * 0.20f, branchB.copy(alpha = 0.25f))
+                pill(w * 0.20f, h * 0.80f, w * 0.28f, h * 0.20f, branchC)
+                pill(w * 0.54f, h * 0.80f, w * 0.30f, h * 0.20f, branchC.copy(alpha = 0.35f))
+                pill(w * 0.86f, h * 0.80f, w * 0.24f, h * 0.20f, branchC.copy(alpha = 0.25f))
+            }
         }
     }
 }

@@ -36,6 +36,9 @@ object TreeLayoutEngine {
             MapLayoutType.RADIAL -> arrangeRadial(mainNodes, measuredSizesDp)
             MapLayoutType.ORG_CHART -> arrangeOrgChart(mainNodes, measuredSizesDp)
             MapLayoutType.TIMELINE -> arrangeTimeline(mainNodes, measuredSizesDp)
+            MapLayoutType.FISHBONE -> arrangeFishbone(mainNodes, measuredSizesDp)
+            MapLayoutType.BRACE_MAP -> arrangeHorizontalTree(mainNodes, measuredSizesDp, direction = 1f)
+            MapLayoutType.MATRIX -> arrangeHorizontalTree(mainNodes, measuredSizesDp, direction = 1f)
         }
         return arrangedMain + floatingNodes
     }
@@ -376,6 +379,76 @@ object TreeLayoutEngine {
         return applyNormalizedPositions(nodes, primaryRoot.id, positions)
     }
 
+    // -------------------------------------------------------------------------
+    // 6. FISHBONE / ISHIKAWA (Horizontal spine pointing right to problem head)
+    // -------------------------------------------------------------------------
+    private fun arrangeFishbone(
+        nodes: List<NodeEntity>,
+        measuredSizesDp: Map<Long, WorldSizeDp>,
+    ): List<NodeEntity> {
+        val ctx = prepareTreeContext(nodes, measuredSizesDp)
+        val positions = mutableMapOf<Long, WorldPoint>()
+        val primaryRoot = ctx.roots.firstOrNull() ?: return nodes
+        val rootSize = ctx.sizes.getValue(primaryRoot.id)
+
+        // Root ("Effect / Problem") sits at the right head of the spine
+        positions[primaryRoot.id] = WorldPoint(0f, 0f)
+        val categories = ctx.visibleChildrenOf(primaryRoot)
+
+        var cursorX = -rootSize.widthDp / 2f - 108f
+        val pairGapX = 164f
+        val ribVerticalOffset = 152f
+        val subStepY = 56f
+        val subShiftX = -26f
+
+        categories.forEachIndexed { idx, cat ->
+            val isUpper = idx % 2 == 0
+            val dirY = if (isUpper) -1f else 1f
+            val catSize = ctx.sizes.getValue(cat.id)
+
+            // Offset horizontally per rib pair
+            val catCenterX = cursorX - (if (isUpper) 0f else 36f)
+            val kids = ctx.visibleChildrenOf(cat)
+            val catSpanY = ribVerticalOffset + (kids.size.coerceAtLeast(1) - 1) * 18f
+            val catCenterY = dirY * (catSpanY + catSize.heightDp / 2f)
+            positions[cat.id] = WorldPoint(catCenterX, catCenterY)
+
+            // Place sub-causes neatly along angled rib toward the spine
+            kids.forEachIndexed { kIdx, child ->
+                val childSize = ctx.sizes.getValue(child.id)
+                val step = kIdx + 1
+                val cy = catCenterY - dirY * (step * subStepY)
+                val cx = catCenterX + step * (-subShiftX * 0.55f) - childSize.widthDp * 0.35f - 28f
+                positions[child.id] = WorldPoint(cx, cy)
+
+                // Any grandchildren fan cleanly to the left of their parent sub-cause
+                val grandKids = ctx.visibleChildrenOf(child)
+                grandKids.forEachIndexed { gIdx, gk ->
+                    val gkSize = ctx.sizes.getValue(gk.id)
+                    positions[gk.id] = WorldPoint(
+                        x = cx - childSize.widthDp / 2f - 36f - gkSize.widthDp / 2f,
+                        y = cy + gIdx * (gkSize.heightDp + 16f),
+                    )
+                }
+            }
+
+            if (idx % 2 == 1) {
+                cursorX -= pairGapX + catSize.widthDp * 0.5f
+            } else {
+                cursorX -= pairGapX * 0.48f
+            }
+        }
+
+        // Extra floating roots sit neatly below the fishbone
+        var extraY = 340f
+        ctx.roots.drop(1).forEach { extra ->
+            positions[extra.id] = WorldPoint(-220f, extraY)
+            extraY += 120f
+        }
+
+        return applyNormalizedPositions(nodes, primaryRoot.id, positions)
+    }
+
     private fun applyNormalizedPositions(
         nodes: List<NodeEntity>,
         primaryRootId: Long?,
@@ -460,8 +533,24 @@ object TreeLayoutEngine {
                 }
             }
 
+            MapLayoutType.FISHBONE -> {
+                val isRoot = parent.parentId == null
+                if (isRoot) {
+                    val isUpper = existingSiblings.size % 2 == 0
+                    val dirY = if (isUpper) -1f else 1f
+                    val leftMost = existingSiblings.minOfOrNull { it.posX } ?: (parent.posX - parentSize.widthDp / 2f)
+                    WorldPoint(leftMost - 130f, dirY * 165f)
+                } else {
+                    val dirY = if (parent.posY <= 0f) 1f else -1f
+                    val idx = existingSiblings.size + 1
+                    WorldPoint(parent.posX - 36f, parent.posY + dirY * idx * 58f)
+                }
+            }
+
             MapLayoutType.TREE_RIGHT,
-            MapLayoutType.RADIAL -> {
+            MapLayoutType.RADIAL,
+            MapLayoutType.BRACE_MAP,
+            MapLayoutType.MATRIX -> {
                 val dir = if (layoutType == MapLayoutType.RADIAL && parent.posX < -10f) -1f else 1f
                 val targetX = parent.posX + dir * (parentSize.widthDp / 2f + HORIZONTAL_GAP_DP + newSize.widthDp / 2f)
                 if (existingSiblings.isEmpty()) {

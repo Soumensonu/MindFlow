@@ -1,9 +1,12 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -21,17 +24,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.network.AppReleaseInfo
+import com.example.data.network.GitHubUpdateChecker
+import com.example.data.network.UpdateCheckResult
 import com.example.data.preferences.LocaleStorage
 import com.example.data.preferences.MindFlowSettings
 import com.example.data.preferences.ThemeMode
 import com.example.ui.navigation.MindFlowNavGraph
 import com.example.ui.security.AppLockScreen
+import com.example.ui.settings.UpdateAvailableDialog
 import com.example.ui.splash.AnimatedSplashScreen
 import com.example.ui.theme.MindFlowTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
 
     private var backgroundedAtMs: Long = 0L
+    private val deepLinkFlow = MutableStateFlow<Pair<Long, Long>?>(null)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleStorage.wrapContext(newBase))
@@ -57,6 +66,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        parseMindFlowDeepLink(intent.data)?.let { deepLinkFlow.value = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         splashScreen.setKeepOnScreenCondition { false }
@@ -68,6 +83,8 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
+
+        parseMindFlowDeepLink(intent?.data)?.let { deepLinkFlow.value = it }
 
         val container = (application as MindFlowApplication).container
 
@@ -84,7 +101,23 @@ class MainActivity : ComponentActivity() {
 
             val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
             val biometricEnabled by container.appLockManager.biometricEnabledFlow.collectAsStateWithLifecycle()
+            val pendingDeepLink by deepLinkFlow.collectAsStateWithLifecycle()
             var showSplash by remember { mutableStateOf(true) }
+            var launchRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+
+            // Non-intrusive, throttled once-per-day OTA update check (skips silently when offline)
+            LaunchedEffect(showSplash) {
+                if (showSplash) return@LaunchedEffect
+                val now = System.currentTimeMillis()
+                val last = container.aiConfigStorage.getLastUpdateCheckMs()
+                if (now - last >= GitHubUpdateChecker.ONE_DAY_MS) {
+                    container.aiConfigStorage.setLastUpdateCheckMs(now)
+                    when (val res = GitHubUpdateChecker.checkLatestRelease(this@MainActivity)) {
+                        is UpdateCheckResult.UpdateAvailable -> launchRelease = res.release
+                        else -> Unit
+                    }
+                }
+            }
 
             LaunchedEffect(isDarkMode, showSplash) {
                 val useDarkBars = showSplash || isDarkMode
@@ -116,6 +149,10 @@ class MainActivity : ComponentActivity() {
                                 imageStorage = container.imageStorage,
                                 backupManager = container.backupManager,
                                 appLockManager = container.appLockManager,
+                                aiConfigStorage = container.aiConfigStorage,
+                                geminiClient = container.geminiApiClient,
+                                pendingDeepLink = pendingDeepLink,
+                                onConsumeDeepLink = { deepLinkFlow.value = null },
                             )
                             if (isLocked) {
                                 AppLockScreen(
@@ -124,11 +161,37 @@ class MainActivity : ComponentActivity() {
                                     onUnlocked = { container.appLockManager.unlock() },
                                 )
                             }
+                            launchRelease?.let { release ->
+                                UpdateAvailableDialog(
+                                    release = release,
+                                    onMessage = { msg ->
+                                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                                    },
+                                    onDismiss = { launchRelease = null },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Parses `mindflow://map/{mapId}/node/{nodeId}` deep links into (mapId, nodeId).
+     */
+    private fun parseMindFlowDeepLink(uri: Uri?): Pair<Long, Long>? {
+        if (uri == null) return null
+        if (!uri.scheme.equals("mindflow", ignoreCase = true)) return null
+        if (!uri.host.equals("map", ignoreCase = true)) return null
+        val segments = uri.pathSegments
+        val mapId = segments.getOrNull(0)?.toLongOrNull() ?: return null
+        val nodeId = if (segments.getOrNull(1) == "node") {
+            segments.getOrNull(2)?.toLongOrNull() ?: -1L
+        } else {
+            -1L
+        }
+        return mapId to nodeId
     }
 
     companion object {

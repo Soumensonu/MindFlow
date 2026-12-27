@@ -6,10 +6,17 @@ import com.example.data.local.LinkLineStyle
 import com.example.data.local.MindMapEntity
 import com.example.data.local.NodeChecklistItemEntity
 import com.example.data.local.NodeEntity
+import com.example.data.local.NodeGroupEntity
+import com.example.data.local.NodeGroupStyle
+import com.example.data.local.NodeGroupType
 import com.example.data.local.NodeLinkEntity
 import com.example.data.local.NodeShape
+import com.example.data.network.AiTopicSuggestion
 import com.example.data.repository.MindFlowRepository
 import com.example.domain.ai.ParsedMindMapDocument
+import com.example.domain.content.NodeGroupIdsCodec
+import com.example.domain.content.NodeMathHelper
+import com.example.domain.content.NodeMathSummary
 import com.example.domain.content.NodeProgress
 import com.example.domain.content.NodeProgressCalculator
 import com.example.domain.content.NodeTagsCodec
@@ -69,6 +76,10 @@ data class CanvasUiState(
     val allChecklistItems: List<NodeChecklistItemEntity> = emptyList(),
     val progressByNodeId: Map<Long, NodeProgress> = emptyMap(),
     val links: List<NodeLinkEntity> = emptyList(),
+    val groups: List<NodeGroupEntity> = emptyList(),
+    val allMaps: List<MindMapEntity> = emptyList(),
+    val autoNumbers: Map<Long, String> = emptyMap(),
+    val sumRollups: Map<Long, NodeMathSummary> = emptyMap(),
     val linkedNodeIds: Set<Long> = emptySet(),
     val outlineRows: List<OutlineRow> = emptyList(),
     val hiddenCounts: Map<Long, Int> = emptyMap(),
@@ -79,10 +90,16 @@ data class CanvasUiState(
     val dragOffsetsDp: Map<Long, WorldPoint> = emptyMap(),
     val isSearchOpen: Boolean = false,
     val searchQuery: String = "",
+    val replaceQuery: String = "",
     val searchFilter: MapSearchFilter = MapSearchFilter.ALL,
     val searchMatchNodeIds: List<Long> = emptyList(),
     val activeSearchMatchIndex: Int = -1,
     val highlightedNodeId: Long? = null,
+    val isLayoutLocked: Boolean = false,
+    val isPresentationMode: Boolean = false,
+    val presentationSlideIndex: Int = 0,
+    val presentationSlides: List<Long> = emptyList(),
+    val isZenMode: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val showDotGrid: Boolean = true,
@@ -134,9 +151,14 @@ private data class CanvasControlState(
     val dragOffsetsDp: Map<Long, WorldPoint> = emptyMap(),
     val isSearchOpen: Boolean = false,
     val searchQuery: String = "",
+    val replaceQuery: String = "",
     val searchFilter: MapSearchFilter = MapSearchFilter.ALL,
     val activeSearchMatchIndex: Int = 0,
     val highlightedNodeId: Long? = null,
+    val isLayoutLocked: Boolean = false,
+    val isPresentationMode: Boolean = false,
+    val presentationSlideIndex: Int = 0,
+    val isZenMode: Boolean = false,
     val historyVersion: Int = 0,
 )
 
@@ -155,13 +177,20 @@ class CanvasViewModel(
     private val _events = MutableSharedFlow<CanvasEvent>(extraBufferCapacity = 10)
     val events: SharedFlow<CanvasEvent> = _events.asSharedFlow()
 
+    private val extraMetaFlow = combine(
+        repository.observeGroups(mapId),
+        repository.observeAllMaps(),
+        repository.settingsFlow,
+    ) { groups, allMaps, settings -> Triple(groups, allMaps, settings.showDotGrid) }
+
     val uiState: StateFlow<CanvasUiState> = combine(
         repository.observeMap(mapId),
         repository.observeNodes(mapId),
         repository.observeChecklistItems(mapId),
         repository.observeLinks(mapId),
-        combine(_controlState, repository.settingsFlow) { control, settings -> control to settings.showDotGrid },
-    ) { map, nodes, checklistItems, links, (control, showDotGrid) ->
+        combine(_controlState, extraMetaFlow) { control, meta -> control to meta },
+    ) { map, nodes, checklistItems, links, (control, meta) ->
+        val (groups, allMaps, showDotGrid) = meta
         val layoutType = MapLayoutType.fromKey(map?.layoutType)
         val visibleIds = NodeGeometry.computeVisibleNodeIds(nodes)
         val visibleNodes = nodes.filter { it.id in visibleIds }
@@ -169,6 +198,9 @@ class CanvasViewModel(
         val withChildren = nodes.mapNotNull { it.parentId }.toSet()
         val checklistByNodeId = checklistItems.groupBy { it.nodeId }
         val progressByNodeId = NodeProgressCalculator.compute(nodes, checklistByNodeId)
+        val autoNumbers = NodeMathHelper.computeAutoNumbers(nodes)
+        val sumRollups = NodeMathHelper.computeSumRollups(nodes)
+        val presentationSlides = buildPresentationSlideOrder(nodes)
         val linkedIds = buildSet {
             links.forEach {
                 add(it.fromNodeId)
@@ -204,6 +236,9 @@ class CanvasViewModel(
             progressByNodeId = progressByNodeId,
         )
 
+        val clampedSlide = if (presentationSlides.isEmpty()) 0
+        else control.presentationSlideIndex.coerceIn(0, presentationSlides.lastIndex)
+
         CanvasUiState(
             map = map,
             layoutType = layoutType,
@@ -214,6 +249,10 @@ class CanvasViewModel(
             allChecklistItems = checklistItems,
             progressByNodeId = progressByNodeId,
             links = links,
+            groups = groups,
+            allMaps = allMaps,
+            autoNumbers = autoNumbers,
+            sumRollups = sumRollups,
             linkedNodeIds = linkedIds,
             outlineRows = outlineRows,
             hiddenCounts = hiddenCounts,
@@ -224,10 +263,16 @@ class CanvasViewModel(
             dragOffsetsDp = control.dragOffsetsDp,
             isSearchOpen = control.isSearchOpen,
             searchQuery = control.searchQuery,
+            replaceQuery = control.replaceQuery,
             searchFilter = control.searchFilter,
             searchMatchNodeIds = matchIds,
             activeSearchMatchIndex = clampedMatchIdx,
             highlightedNodeId = control.highlightedNodeId,
+            isLayoutLocked = control.isLayoutLocked,
+            isPresentationMode = control.isPresentationMode,
+            presentationSlideIndex = clampedSlide,
+            presentationSlides = presentationSlides,
+            isZenMode = control.isZenMode,
             canUndo = undoManager.canUndo,
             canRedo = undoManager.canRedo,
             showDotGrid = showDotGrid,
@@ -247,6 +292,7 @@ class CanvasViewModel(
             nodes = state.allNodes,
             checklistItems = state.allChecklistItems,
             links = state.links,
+            groups = state.groups,
         )
     }
 
@@ -1005,5 +1051,253 @@ class CanvasViewModel(
             visit(root, depth = 0, siblingIndex = idx, siblingCount = roots.size, ancestorColors = emptyList())
         }
         return rows
+    }
+
+    // -------------------------------------------------------------------------
+    // Group 6: Pro Controls, Visual Groups, Math, Deep Links, AI & Modes
+    // -------------------------------------------------------------------------
+    fun toggleLayoutLock() {
+        _controlState.update {
+            it.copy(
+                isLayoutLocked = !it.isLayoutLocked,
+                linkSourceNodeId = if (!it.isLayoutLocked) null else it.linkSourceNodeId,
+            )
+        }
+    }
+
+    fun onReplaceQueryChanged(query: String) {
+        _controlState.update { it.copy(replaceQuery = query) }
+    }
+
+    fun replaceInMap(replaceAll: Boolean) {
+        val state = uiState.value
+        val q = state.searchQuery.trim()
+        if (q.isEmpty()) return
+        val r = state.replaceQuery
+        val targetId = if (!replaceAll) state.activeSearchMatchNodeId else null
+        recordUndoPoint()
+        viewModelScope.launch {
+            val count = repository.replaceTextInMap(
+                mapId = mapId,
+                query = q,
+                replacement = r,
+                replaceAll = replaceAll,
+                targetNodeId = targetId,
+            )
+            if (count == 0) {
+                undoManager.discardLastUndo()
+                bumpHistory()
+                _events.tryEmit(CanvasEvent.ShowSnackbar("No matching text to replace."))
+            } else {
+                _events.tryEmit(CanvasEvent.ShowSnackbar("Replaced in $count node(s) — Undo reverts."))
+            }
+        }
+    }
+
+    fun toggleAutoNumbering() {
+        val next = !(uiState.value.map?.autoNumbering ?: false)
+        viewModelScope.launch { repository.updateAutoNumbering(mapId, next) }
+    }
+
+    fun toggleShowSumRollup() {
+        val next = !(uiState.value.map?.showSumRollup ?: false)
+        viewModelScope.launch { repository.updateShowSumRollup(mapId, next) }
+    }
+
+    fun toggleHandDrawnStyle() {
+        val next = !(uiState.value.map?.handDrawnStyle ?: false)
+        viewModelScope.launch { repository.updateHandDrawnStyle(mapId, next) }
+    }
+
+    fun toggleAnimatedConnectors() {
+        val next = !(uiState.value.map?.animatedConnectors ?: false)
+        viewModelScope.launch { repository.updateAnimatedConnectors(mapId, next) }
+    }
+
+    fun updateNodeMath(nodeId: Long, numericValue: Double?, numericUnit: String) {
+        val existing = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
+        if (existing.numericValue == numericValue && existing.numericUnit == numericUnit.trim()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.updateNodeMath(mapId, nodeId, numericValue, numericUnit)
+        }
+    }
+
+    fun updateNodeInterMapLink(nodeId: Long, targetMapId: Long?, targetNodeId: Long?) {
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.updateNodeInterMapLink(mapId, nodeId, targetMapId, targetNodeId)
+        }
+    }
+
+    suspend fun getNodesForMapOnce(targetMapId: Long): List<NodeEntity> =
+        repository.getNodesForMapOnce(targetMapId)
+
+    fun createVisualGroup(
+        type: NodeGroupType,
+        style: NodeGroupStyle,
+        label: String,
+        colorHex: String,
+        memberNodeIds: List<Long>,
+    ) {
+        if (memberNodeIds.isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.addGroup(
+                NodeGroupEntity(
+                    mapId = mapId,
+                    type = type.storageKey,
+                    memberNodeIdsJson = NodeGroupIdsCodec.encode(memberNodeIds),
+                    label = label.trim(),
+                    colorHex = colorHex,
+                    style = style.storageKey,
+                )
+            )
+            _events.tryEmit(CanvasEvent.ShowSnackbar("${type.label} created."))
+        }
+    }
+
+    fun deleteVisualGroup(groupId: Long) {
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.deleteGroup(mapId, groupId)
+        }
+    }
+
+    fun attachAiExpandedChildren(parentId: Long, items: List<AiTopicSuggestion>) {
+        val parent = uiState.value.allNodes.firstOrNull { it.id == parentId } ?: return
+        if (items.isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            val inserted = repository.addAiExpandedChildren(
+                mapId = mapId,
+                parent = parent,
+                items = items,
+                layoutType = uiState.value.layoutType,
+                measuredSizesDp = _measuredSizesDp.toMap(),
+            )
+            if (inserted.isNotEmpty()) {
+                _events.tryEmit(CanvasEvent.ShowSnackbar("Added ${inserted.size} AI sub-topic(s) — Undo reverts."))
+            }
+        }
+    }
+
+    fun buildBranchOutlineText(rootNodeId: Long): String {
+        val nodes = uiState.value.allNodes
+        val byParent = nodes.groupBy { it.parentId }
+        val sb = StringBuilder()
+        fun walk(id: Long, depth: Int) {
+            val n = nodes.firstOrNull { it.id == id } ?: return
+            sb.append("  ".repeat(depth)).append("- ").append(n.text)
+            if (n.note.isNotBlank()) sb.append(" (").append(n.note.replace("\n", " ")).append(")")
+            sb.append('\n')
+            byParent[id].orEmpty().forEach { walk(it.id, depth + 1) }
+        }
+        walk(rootNodeId, 0)
+        return sb.toString().trim()
+    }
+
+    fun saveSummaryToNodeNote(nodeId: Long, summary: String) {
+        val node = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
+        val combined = if (node.note.isBlank()) summary else "${node.note.trim()}\n\nSummary:\n$summary"
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.updateNodeRichDetails(
+                mapId = mapId,
+                nodeId = nodeId,
+                iconEmoji = node.iconEmoji,
+                note = combined,
+                url = node.url,
+                tagsJson = node.tagsJson,
+                imagePath = node.imagePath,
+            )
+            _events.tryEmit(CanvasEvent.ShowSnackbar("Summary saved to node notes."))
+        }
+    }
+
+    fun enterPresentationMode() {
+        val slides = uiState.value.presentationSlides
+        if (slides.isEmpty()) return
+        _controlState.update {
+            it.copy(
+                isPresentationMode = true,
+                isZenMode = false,
+                isSearchOpen = false,
+                isMultiSelectMode = false,
+                selectedNodeIds = emptySet(),
+                presentationSlideIndex = 0,
+            )
+        }
+        focusNodeForSlide(slides.first())
+    }
+
+    fun exitPresentationMode() {
+        _controlState.update { it.copy(isPresentationMode = false) }
+        _events.tryEmit(CanvasEvent.FitToScreen)
+    }
+
+    fun stepPresentationSlide(delta: Int) {
+        val slides = uiState.value.presentationSlides
+        if (slides.isEmpty()) return
+        val next = (uiState.value.presentationSlideIndex + delta).coerceIn(0, slides.lastIndex)
+        _controlState.update { it.copy(presentationSlideIndex = next) }
+        focusNodeForSlide(slides[next])
+    }
+
+    private fun focusNodeForSlide(nodeId: Long) {
+        viewModelScope.launch {
+            repository.expandAncestorsOf(mapId, nodeId)
+            delay(60)
+            _events.tryEmit(CanvasEvent.CenterOnNode(nodeId = nodeId, minZoom = 1.05f))
+        }
+    }
+
+    fun enterZenMode() {
+        _controlState.update {
+            it.copy(
+                isZenMode = true,
+                isPresentationMode = false,
+                isSearchOpen = false,
+                isMultiSelectMode = false,
+            )
+        }
+    }
+
+    fun exitZenMode() {
+        _controlState.update { it.copy(isZenMode = false) }
+    }
+
+    fun focusDeepLinkNode(nodeId: Long) {
+        if (nodeId <= 0L) return
+        viewModelScope.launch {
+            repository.expandAncestorsOf(mapId, nodeId)
+            delay(140)
+            _controlState.update {
+                it.copy(
+                    selectedNodeIds = setOf(nodeId),
+                    highlightedNodeId = nodeId,
+                )
+            }
+            _events.tryEmit(CanvasEvent.CenterOnNode(nodeId = nodeId, minZoom = 1.0f))
+            delay(2000)
+            _controlState.update { state ->
+                if (state.highlightedNodeId == nodeId) state.copy(highlightedNodeId = null) else state
+            }
+        }
+    }
+
+    private fun buildPresentationSlideOrder(nodes: List<NodeEntity>): List<Long> {
+        if (nodes.isEmpty()) return emptyList()
+        val root = nodes.firstOrNull { it.isMainRoot } ?: return nodes.map { it.id }
+        val byParent = nodes
+            .sortedWith(compareBy<NodeEntity> { it.orderIndex }.thenBy { it.id })
+            .groupBy { it.parentId }
+        val order = mutableListOf(root.id)
+        val topChildren = byParent[root.id].orEmpty()
+        for (branch in topChildren) {
+            order.add(branch.id)
+            byParent[branch.id].orEmpty().forEach { sub -> order.add(sub.id) }
+        }
+        return order
     }
 }

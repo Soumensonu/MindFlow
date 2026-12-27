@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.SubdirectoryArrowRight
 import androidx.compose.material.icons.outlined.UnfoldLess
 import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,10 +51,13 @@ fun ContextualToolbar(
     isStandaloneNode: Boolean,
     hasChildren: Boolean,
     isCollapsed: Boolean,
+    isLayoutLocked: Boolean = false,
     onAddChild: () -> Unit,
     onAddSibling: () -> Unit,
     onEdit: () -> Unit,
     onDetails: () -> Unit,
+    onAiExpand: (() -> Unit)? = null,
+    onGroup: (() -> Unit)? = null,
     onLink: () -> Unit,
     onColor: () -> Unit,
     onShape: () -> Unit,
@@ -84,7 +89,7 @@ fun ContextualToolbar(
             ToolbarActionButton(
                 icon = Icons.Outlined.SubdirectoryArrowRight,
                 label = stringResource(R.string.action_add_child),
-                enabled = true,
+                enabled = !isLayoutLocked,
                 tint = MaterialTheme.colorScheme.primary,
                 onClick = onAddChild,
                 testTag = "toolbar_add_child",
@@ -92,7 +97,7 @@ fun ContextualToolbar(
             ToolbarActionButton(
                 icon = Icons.Outlined.AddCircleOutline,
                 label = stringResource(R.string.action_add_sibling),
-                enabled = !isStandaloneNode,
+                enabled = !isStandaloneNode && !isLayoutLocked,
                 tint = MaterialTheme.colorScheme.onSurface,
                 onClick = onAddSibling,
                 testTag = "toolbar_add_sibling",
@@ -100,7 +105,7 @@ fun ContextualToolbar(
             ToolbarActionButton(
                 icon = Icons.Outlined.Edit,
                 label = stringResource(R.string.action_edit),
-                enabled = true,
+                enabled = !isLayoutLocked,
                 tint = MaterialTheme.colorScheme.onSurface,
                 onClick = onEdit,
                 testTag = "toolbar_edit",
@@ -113,10 +118,30 @@ fun ContextualToolbar(
                 onClick = onDetails,
                 testTag = "toolbar_details",
             )
+            if (onAiExpand != null) {
+                ToolbarActionButton(
+                    icon = Icons.Outlined.AutoAwesome,
+                    label = stringResource(R.string.action_ai_short),
+                    enabled = !isLayoutLocked,
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = onAiExpand,
+                    testTag = "toolbar_ai_expand",
+                )
+            }
+            if (onGroup != null) {
+                ToolbarActionButton(
+                    icon = Icons.Outlined.Workspaces,
+                    label = stringResource(R.string.action_group),
+                    enabled = !isLayoutLocked,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    onClick = onGroup,
+                    testTag = "toolbar_group",
+                )
+            }
             ToolbarActionButton(
                 icon = Icons.Outlined.Link,
                 label = stringResource(R.string.action_link),
-                enabled = true,
+                enabled = !isLayoutLocked,
                 tint = MaterialTheme.colorScheme.secondary,
                 onClick = onLink,
                 testTag = "toolbar_link",
@@ -124,7 +149,7 @@ fun ContextualToolbar(
             ToolbarActionButton(
                 icon = Icons.Outlined.Palette,
                 label = stringResource(R.string.action_color),
-                enabled = true,
+                enabled = !isLayoutLocked,
                 tint = MaterialTheme.colorScheme.onSurface,
                 onClick = onColor,
                 testTag = "toolbar_color",
@@ -132,7 +157,7 @@ fun ContextualToolbar(
             ToolbarActionButton(
                 icon = Icons.Outlined.RoundedCorner,
                 label = stringResource(R.string.action_shape),
-                enabled = true,
+                enabled = !isLayoutLocked,
                 tint = MaterialTheme.colorScheme.onSurface,
                 onClick = onShape,
                 testTag = "toolbar_shape",
@@ -152,8 +177,8 @@ fun ContextualToolbar(
             ToolbarActionButton(
                 icon = Icons.Outlined.Delete,
                 label = stringResource(R.string.action_delete),
-                enabled = !isMainRootNode,
-                tint = if (isMainRootNode) MaterialTheme.colorScheme.onSurfaceVariant
+                enabled = !isMainRootNode && !isLayoutLocked,
+                tint = if (isMainRootNode || isLayoutLocked) MaterialTheme.colorScheme.onSurfaceVariant
                 else MaterialTheme.colorScheme.error,
                 onClick = onDelete,
                 testTag = "toolbar_delete",

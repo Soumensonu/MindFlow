@@ -43,7 +43,19 @@ data class NodeEntity(
     val iconEmoji: String = "",
     @ColumnInfo(defaultValue = "[]")
     val tagsJson: String = "[]",
+    val numericValue: Double? = null,
+    @ColumnInfo(defaultValue = "")
+    val numericUnit: String = "",
+    val linkedMapId: Long? = null,
+    val linkedNodeId: Long? = null,
 ) {
     /** True only for the primary Root node (excludes standalone Floating Nodes). */
     val isMainRoot: Boolean get() = parentId == null && !isFloating
+
+    val hasInterMapLink: Boolean get() = linkedMapId != null && linkedNodeId != null
+
+    val interMapDeepLinkUri: String?
+        get() = if (linkedMapId != null && linkedNodeId != null) {
+            "mindflow://map/$linkedMapId/node/$linkedNodeId"
+        } else null
 }

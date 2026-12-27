@@ -3,4 +3,7 @@
     <cache-path
         name="mindflow_exports"
         path="mindflow_exports/" />
+    <cache-path
+        name="mindflow_updates"
+        path="mindflow_updates/" />
 </paths>

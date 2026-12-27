@@ -2,6 +2,7 @@ package com.example.domain.undo
 
 import com.example.data.local.NodeChecklistItemEntity
 import com.example.data.local.NodeEntity
+import com.example.data.local.NodeGroupEntity
 import com.example.data.local.NodeLinkEntity
 
 data class MapSnapshot(
@@ -9,6 +10,7 @@ data class MapSnapshot(
     val nodes: List<NodeEntity>,
     val checklistItems: List<NodeChecklistItemEntity> = emptyList(),
     val links: List<NodeLinkEntity> = emptyList(),
+    val groups: List<NodeGroupEntity> = emptyList(),
 )
 
 /**

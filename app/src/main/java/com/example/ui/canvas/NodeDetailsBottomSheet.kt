@@ -99,6 +99,9 @@ fun NodeDetailsBottomSheet(
     progress: NodeProgress,
     imageStorage: ImageAttachmentStorage,
     onSaveDetails: (iconEmoji: String, note: String, url: String, tags: List<String>, imagePath: String?) -> Unit,
+    onSaveMath: ((numericValue: Double?, numericUnit: String) -> Unit)? = null,
+    onOpenInterMapLinkPicker: (() -> Unit)? = null,
+    onJumpToLinkedNode: ((targetMapId: Long, targetNodeId: Long) -> Unit)? = null,
     onAddChecklistItem: (String) -> Unit,
     onToggleChecklistItem: (Long, Boolean) -> Unit,
     onUpdateChecklistItemText: (Long, String) -> Unit,
@@ -115,6 +118,8 @@ fun NodeDetailsBottomSheet(
     var iconEmoji by remember(node.id) { mutableStateOf(node.iconEmoji) }
     var noteText by remember(node.id) { mutableStateOf(node.note) }
     var urlText by remember(node.id) { mutableStateOf(node.url) }
+    var numericValueInput by remember(node.id) { mutableStateOf(node.numericValue?.toString().orEmpty()) }
+    var numericUnitInput by remember(node.id) { mutableStateOf(node.numericUnit) }
     var tags by remember(node.id) { mutableStateOf(NodeTagsCodec.decode(node.tagsJson)) }
     var imagePath by remember(node.id) { mutableStateOf(node.imagePath) }
     var customTagInput by remember { mutableStateOf("") }
@@ -144,6 +149,7 @@ fun NodeDetailsBottomSheet(
 
     fun persistAndClose() {
         onSaveDetails(iconEmoji, noteText, urlText, tags, imagePath)
+        onSaveMath?.invoke(numericValueInput.trim().toDoubleOrNull(), numericUnitInput.trim())
         onDismiss()
     }
 
@@ -583,6 +589,85 @@ fun NodeDetailsBottomSheet(
             }
 
             HorizontalDivider(color = extras.subtleBorder)
+
+            // 5b. Numeric Value (SUM Roll-up)
+            if (onSaveMath != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.sheet_details_math),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = numericValueInput,
+                            onValueChange = { numericValueInput = it.filter { ch -> ch.isDigit() || ch == '.' || ch == '-' } },
+                            placeholder = { Text("0") },
+                            label = { Text(stringResource(R.string.sheet_details_math_value)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.2f).testTag("details_math_value_input"),
+                        )
+                        OutlinedTextField(
+                            value = numericUnitInput,
+                            onValueChange = { if (it.length <= 10) numericUnitInput = it },
+                            placeholder = { Text("hrs, $, pts") },
+                            label = { Text(stringResource(R.string.sheet_details_math_unit)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("details_math_unit_input"),
+                        )
+                    }
+                }
+                HorizontalDivider(color = extras.subtleBorder)
+            }
+
+            // 5c. Inter-Map Deep Link (mindflow://map/{mapId}/node/{nodeId})
+            if (onOpenInterMapLinkPicker != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.sheet_intermap_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (node.hasInterMapLink) {
+                        Text(
+                            text = node.interMapDeepLinkUri.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenInterMapLinkPicker,
+                            modifier = Modifier.weight(1f).testTag("details_intermap_pick_button"),
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (node.hasInterMapLink) R.string.action_change_link
+                                    else R.string.action_link_another_map
+                                )
+                            )
+                        }
+                        if (node.hasInterMapLink && onJumpToLinkedNode != null) {
+                            Button(
+                                onClick = {
+                                    persistAndClose()
+                                    onJumpToLinkedNode(node.linkedMapId!!, node.linkedNodeId!!)
+                                },
+                                modifier = Modifier.weight(1f).testTag("details_intermap_jump_button"),
+                            ) {
+                                Text(stringResource(R.string.action_jump))
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = extras.subtleBorder)
+            }
 
             // 6. Image Attachment (Zero-Permission Android Photo Picker -> Internal Storage)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

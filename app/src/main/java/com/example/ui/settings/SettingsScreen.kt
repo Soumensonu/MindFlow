@@ -28,10 +28,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
@@ -40,6 +42,9 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,8 +52,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -69,14 +76,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.NodeShape
 import com.example.data.media.ImageAttachmentStorage
+import com.example.data.network.AppReleaseInfo
+import com.example.data.network.GitHubUpdateChecker
+import com.example.data.network.UpdateCheckResult
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.MindFlowSettings
 import com.example.data.preferences.ThemeMode
 import com.example.data.repository.MindFlowRepository
+import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
 import com.example.domain.backup.BackupPreview
 import com.example.domain.backup.BackupRestoreMode
@@ -97,6 +110,7 @@ fun SettingsScreen(
     imageStorage: ImageAttachmentStorage,
     backupManager: MindFlowBackupManager,
     appLockManager: AppLockManager,
+    aiConfigStorage: AiConfigStorage,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -108,6 +122,8 @@ fun SettingsScreen(
     val settings by repository.settingsFlow.collectAsStateWithLifecycle(initialValue = MindFlowSettings())
     val lockEnabled by appLockManager.lockEnabledFlow.collectAsStateWithLifecycle()
     val biometricEnabled by appLockManager.biometricEnabledFlow.collectAsStateWithLifecycle()
+    val hasApiKey by aiConfigStorage.hasApiKeyFlow.collectAsStateWithLifecycle()
+    val savedModel by aiConfigStorage.modelFlow.collectAsStateWithLifecycle()
     val canBiometrics = remember { appLockManager.canUseBiometrics() }
 
     var storageStats by remember { mutableStateOf(ImageAttachmentStorage.ImageStorageStats(0, 0L)) }
@@ -115,6 +131,12 @@ fun SettingsScreen(
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var pendingRestorePreview by remember { mutableStateOf<BackupPreview?>(null) }
     var confirmReplaceAll by remember { mutableStateOf(false) }
+
+    var apiKeyDraft by remember { mutableStateOf("") }
+    var showApiKey by remember { mutableStateOf(false) }
+    var modelDraft by remember(savedModel) { mutableStateOf(savedModel) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
 
     suspend fun refreshStorageStats() {
         storageStats = imageStorage.getStorageStats()
@@ -569,7 +591,122 @@ fun SettingsScreen(
             }
 
             // =================================================================
-            // 4. About & Offline Privacy Badge
+            // 3b. AI Settings (Built-in Gemini API Key — Keystore AES-GCM)
+            // =================================================================
+            SettingsSectionCard(
+                title = stringResource(R.string.settings_section_ai),
+                icon = Icons.Outlined.AutoAwesome,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_ai_key_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (hasApiKey) {
+                    Text(
+                        text = stringResource(R.string.settings_ai_key_saved_hint, aiConfigStorage.getMaskedKeyHint()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                OutlinedTextField(
+                    value = apiKeyDraft,
+                    onValueChange = { apiKeyDraft = it },
+                    label = { Text(stringResource(R.string.settings_ai_key_label)) },
+                    placeholder = { Text("AIza...") },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                            Icon(
+                                imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = stringResource(R.string.cd_toggle_key_visibility),
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("settings_gemini_key_input"),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            aiConfigStorage.setApiKey(apiKeyDraft)
+                            apiKeyDraft = ""
+                            onShowMessage(context.getString(R.string.settings_ai_key_saved_toast))
+                        },
+                        enabled = apiKeyDraft.trim().isNotEmpty(),
+                        modifier = Modifier.weight(1f).testTag("settings_gemini_key_save"),
+                    ) {
+                        Text(stringResource(R.string.action_save))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            aiConfigStorage.clearApiKey()
+                            apiKeyDraft = ""
+                            onShowMessage(context.getString(R.string.settings_ai_key_cleared_toast))
+                        },
+                        enabled = hasApiKey,
+                        modifier = Modifier.weight(1f).testTag("settings_gemini_key_clear"),
+                    ) {
+                        Text(stringResource(R.string.action_clear_key))
+                    }
+                }
+
+                HorizontalDivider(color = extras.subtleBorder)
+
+                Text(
+                    text = stringResource(R.string.settings_ai_model_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AiConfigStorage.MODEL_PRESETS.forEach { preset ->
+                        FilterChip(
+                            selected = savedModel == preset,
+                            onClick = {
+                                modelDraft = preset
+                                aiConfigStorage.setModel(preset)
+                            },
+                            label = { Text(preset) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = modelDraft,
+                        onValueChange = { modelDraft = it },
+                        label = { Text(stringResource(R.string.settings_ai_model_custom)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            aiConfigStorage.setModel(modelDraft)
+                            onShowMessage("AI model updated.")
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.action_save))
+                    }
+                }
+            }
+
+            // =================================================================
+            // 4. About, Updates & Privacy Badge
             // =================================================================
             SettingsSectionCard(
                 title = stringResource(R.string.settings_section_about),
@@ -598,6 +735,30 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                SettingsActionRow(
+                    icon = Icons.Outlined.SystemUpdate,
+                    title = stringResource(R.string.settings_check_updates),
+                    subtitle = if (checkingUpdate) stringResource(R.string.update_checking)
+                    else stringResource(R.string.settings_check_updates_desc),
+                    enabled = !checkingUpdate,
+                    testTag = "settings_check_updates_button",
+                    onClick = {
+                        scope.launch {
+                            checkingUpdate = true
+                            val result = GitHubUpdateChecker.checkLatestRelease(context)
+                            checkingUpdate = false
+                            aiConfigStorage.setLastUpdateCheckMs(System.currentTimeMillis())
+                            when (result) {
+                                is UpdateCheckResult.UpdateAvailable -> availableRelease = result.release
+                                is UpdateCheckResult.UpToDate -> {
+                                    onShowMessage(context.getString(R.string.update_up_to_date, result.currentVersion))
+                                }
+                                is UpdateCheckResult.Error -> onShowMessage(result.message)
+                            }
+                        }
+                    },
+                )
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -649,6 +810,14 @@ fun SettingsScreen(
                 appLockManager.setPin(pin)
                 onShowMessage("Privacy App Lock PIN saved securely.")
             },
+        )
+    }
+
+    availableRelease?.let { release ->
+        UpdateAvailableDialog(
+            release = release,
+            onMessage = onShowMessage,
+            onDismiss = { availableRelease = null },
         )
     }
 

@@ -29,6 +29,21 @@ enum class MapLayoutType(
         storageKey = "TIMELINE",
         label = "Timeline",
         subtitle = "Horizontal spine with vertical branches",
+    ),
+    FISHBONE(
+        storageKey = "FISHBONE",
+        label = "Fishbone",
+        subtitle = "Cause & effect Ishikawa ribs",
+    ),
+    BRACE_MAP(
+        storageKey = "BRACE_MAP",
+        label = "Brace Map",
+        subtitle = "Whole-to-part curly braces",
+    ),
+    MATRIX(
+        storageKey = "MATRIX",
+        label = "Matrix Table",
+        subtitle = "Structured 2D grid of branches",
     );
 
     companion object {

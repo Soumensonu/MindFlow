@@ -69,9 +69,28 @@ object BezierAnchorHelper {
                 }
             }
 
+            MapLayoutType.FISHBONE -> {
+                val isTopLevel = parent.parentId == null
+                if (isTopLevel) {
+                    val start = toScreen(parentPos.x - parentSizeDp.widthDp / 2f, parentPos.y)
+                    val end = toScreen(childPos.x, childPos.y + if (childPos.y < parentPos.y) childSizeDp.heightDp / 2f else -childSizeDp.heightDp / 2f)
+                    BezierCurveSpec(
+                        start = start,
+                        cp1 = Offset(end.x + (start.x - end.x) * 0.25f, start.y),
+                        cp2 = Offset(end.x, end.y),
+                        end = end,
+                        isStraightSpine = true,
+                    )
+                } else {
+                    horizontalCurve(parentPos, parentSizeDp, childPos, childSizeDp, toScreen, minHandlePx * 0.6f)
+                }
+            }
+
             MapLayoutType.TREE_RIGHT,
             MapLayoutType.TREE_LEFT,
-            MapLayoutType.RADIAL -> {
+            MapLayoutType.RADIAL,
+            MapLayoutType.BRACE_MAP,
+            MapLayoutType.MATRIX -> {
                 horizontalCurve(parentPos, parentSizeDp, childPos, childSizeDp, toScreen, minHandlePx)
             }
         }

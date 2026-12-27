@@ -67,6 +67,7 @@ class MindFlowRepository(
     private val checklistDao = database.nodeChecklistDao()
     private val linkDao = database.nodeLinkDao()
     private val folderDao = database.folderDao()
+    private val groupDao = database.nodeGroupDao()
 
     val settingsFlow: Flow<MindFlowSettings> = themePreferences.settingsFlow
     val darkModeEnabled: Flow<Boolean> = themePreferences.darkModeEnabled
@@ -157,6 +158,151 @@ class MindFlowRepository(
 
     fun observeLinks(mapId: Long): Flow<List<NodeLinkEntity>> =
         linkDao.observeLinksForMap(mapId)
+
+    fun observeGroups(mapId: Long): Flow<List<com.example.data.local.NodeGroupEntity>> =
+        groupDao.observeGroupsForMap(mapId)
+
+    fun observeAllMaps(): Flow<List<MindMapEntity>> =
+        mapDao.observeAllMaps()
+
+    suspend fun getNodesForMapOnce(mapId: Long): List<NodeEntity> =
+        nodeDao.getNodesForMap(mapId)
+
+    suspend fun addGroup(group: com.example.data.local.NodeGroupEntity): Long =
+        database.withTransaction {
+            val id = groupDao.insertGroup(group)
+            mapDao.touchMap(group.mapId, System.currentTimeMillis())
+            id
+        }
+
+    suspend fun updateGroup(group: com.example.data.local.NodeGroupEntity) {
+        database.withTransaction {
+            groupDao.updateGroup(group)
+            mapDao.touchMap(group.mapId, System.currentTimeMillis())
+        }
+    }
+
+    suspend fun deleteGroup(mapId: Long, groupId: Long) {
+        database.withTransaction {
+            groupDao.deleteGroupById(groupId)
+            mapDao.touchMap(mapId, System.currentTimeMillis())
+        }
+    }
+
+    suspend fun updateAutoNumbering(mapId: Long, enabled: Boolean) {
+        mapDao.updateAutoNumbering(mapId, enabled, System.currentTimeMillis())
+    }
+
+    suspend fun updateShowSumRollup(mapId: Long, enabled: Boolean) {
+        mapDao.updateShowSumRollup(mapId, enabled, System.currentTimeMillis())
+    }
+
+    suspend fun updateHandDrawnStyle(mapId: Long, enabled: Boolean) {
+        mapDao.updateHandDrawnStyle(mapId, enabled, System.currentTimeMillis())
+    }
+
+    suspend fun updateAnimatedConnectors(mapId: Long, enabled: Boolean) {
+        mapDao.updateAnimatedConnectors(mapId, enabled, System.currentTimeMillis())
+    }
+
+    suspend fun updateNodeMath(mapId: Long, nodeId: Long, numericValue: Double?, numericUnit: String) {
+        database.withTransaction {
+            val node = nodeDao.getNodeById(nodeId) ?: return@withTransaction
+            nodeDao.updateNode(node.copy(numericValue = numericValue, numericUnit = numericUnit.trim()))
+            mapDao.touchMap(mapId, System.currentTimeMillis())
+        }
+    }
+
+    suspend fun updateNodeInterMapLink(mapId: Long, nodeId: Long, targetMapId: Long?, targetNodeId: Long?) {
+        database.withTransaction {
+            val node = nodeDao.getNodeById(nodeId) ?: return@withTransaction
+            nodeDao.updateNode(node.copy(linkedMapId = targetMapId, linkedNodeId = targetNodeId))
+            mapDao.touchMap(mapId, System.currentTimeMillis())
+        }
+    }
+
+    suspend fun replaceTextInMap(
+        mapId: Long,
+        query: String,
+        replacement: String,
+        replaceAll: Boolean,
+        targetNodeId: Long? = null,
+    ): Int {
+        if (query.isBlank()) return 0
+        return database.withTransaction {
+            val nodes = nodeDao.getNodesForMap(mapId)
+            var count = 0
+            val updated = mutableListOf<NodeEntity>()
+            for (node in nodes) {
+                if (!replaceAll && targetNodeId != null && node.id != targetNodeId) continue
+                val newText = node.text.replace(query, replacement, ignoreCase = true)
+                val newNote = node.note.replace(query, replacement, ignoreCase = true)
+                if (newText != node.text || newNote != node.note) {
+                    updated.add(node.copy(text = newText, note = newNote))
+                    count++
+                    if (!replaceAll) break
+                }
+            }
+            if (updated.isNotEmpty()) {
+                nodeDao.updateNodes(updated)
+                mapDao.touchMap(mapId, System.currentTimeMillis())
+            }
+            count
+        }
+    }
+
+    suspend fun addAiExpandedChildren(
+        mapId: Long,
+        parent: NodeEntity,
+        items: List<com.example.data.network.AiTopicSuggestion>,
+        layoutType: MapLayoutType,
+        measuredSizesDp: Map<Long, WorldSizeDp>,
+    ): List<Long> = database.withTransaction {
+        val allNodes = nodeDao.getNodesForMap(mapId)
+        val siblings = allNodes.filter { it.parentId == parent.id }.toMutableList()
+        var nextOrder = (siblings.maxOfOrNull { it.orderIndex } ?: -1) + 1
+        val insertedIds = mutableListOf<Long>()
+        val colorCycle = NodePalette.branchCycleHexes
+
+        items.forEachIndexed { idx, item ->
+            val pos = TreeLayoutEngine.suggestNewChildPosition(
+                parent = parent,
+                existingSiblings = siblings,
+                newNodeText = item.text,
+                layoutType = layoutType,
+                measuredSizesDp = measuredSizesDp,
+            )
+            val colorHex = if (parent.parentId == null) {
+                colorCycle[(nextOrder + idx) % colorCycle.size]
+            } else {
+                parent.colorHex
+            }
+            val newNode = NodeEntity(
+                mapId = mapId,
+                parentId = parent.id,
+                isFloating = false,
+                text = item.text.trim(),
+                note = item.note.trim(),
+                posX = pos.x,
+                posY = pos.y,
+                colorHex = colorHex,
+                textColorHex = NodePalette.readableTextHex(colorHex),
+                shape = NodeShape.ROUNDED.storageKey,
+                orderIndex = nextOrder++,
+                iconEmoji = item.emoji.trim(),
+            )
+            val newId = nodeDao.insertNode(newNode)
+            insertedIds.add(newId)
+            siblings.add(newNode.copy(id = newId))
+        }
+        if (parent.isCollapsed && insertedIds.isNotEmpty()) {
+            nodeDao.updateCollapsed(parent.id, false)
+        }
+        if (insertedIds.isNotEmpty()) {
+            mapDao.touchMap(mapId, System.currentTimeMillis())
+        }
+        insertedIds
+    }
 
     suspend fun ensureWelcomeMapSeeded() {
         if (themePreferences.hasSeededWelcomeMap()) return
@@ -850,6 +996,10 @@ class MindFlowRepository(
             val validLinks = snapshot.links.filter { it.fromNodeId in validIds && it.toNodeId in validIds }
             if (validLinks.isNotEmpty()) {
                 linkDao.insertLinks(validLinks.map { it.copy(mapId = mapId) })
+            }
+            groupDao.deleteAllGroupsForMap(mapId)
+            if (snapshot.groups.isNotEmpty()) {
+                groupDao.insertGroups(snapshot.groups.map { it.copy(mapId = mapId) })
             }
             mapDao.updateLayoutType(map.id, snapshot.layoutType, System.currentTimeMillis())
         }

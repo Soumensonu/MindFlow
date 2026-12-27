@@ -43,16 +43,25 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FormatListNumbered
+import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -96,9 +105,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.NodeEntity
+import com.example.data.local.NodeGroupStyle
+import com.example.data.local.NodeGroupType
 import com.example.data.local.NodeLinkEntity
 import com.example.data.local.NodeShape
 import com.example.data.media.ImageAttachmentStorage
+import com.example.data.network.GeminiApiClient
 import com.example.domain.content.NodeProgress
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodeGeometry
@@ -123,8 +135,11 @@ private const val MAX_ZOOM = 2.5f
 fun CanvasScreen(
     viewModel: CanvasViewModel,
     imageStorage: ImageAttachmentStorage,
+    geminiClient: GeminiApiClient,
+    initialFocusNodeId: Long? = null,
     onBack: () -> Unit,
     onOpenAiImport: (selectedNodeId: Long?, selectedNodeText: String?) -> Unit,
+    onJumpToMapNode: (targetMapId: Long, targetNodeId: Long) -> Unit = { _, _ -> },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
@@ -151,9 +166,19 @@ fun CanvasScreen(
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var outlineDeleteTarget by remember { mutableStateOf<NodeEntity?>(null) }
+    var showMiniMap by remember { mutableStateOf(false) }
+    var showGroupSheet by remember { mutableStateOf(false) }
+    var interMapPickerNodeId by remember { mutableStateOf<Long?>(null) }
+    var aiExpandTargetNode by remember { mutableStateOf<NodeEntity?>(null) }
+    var aiSummarizeTargetNode by remember { mutableStateOf<NodeEntity?>(null) }
 
-    BackHandler(enabled = uiState.isLinkMode || uiState.isMultiSelectMode || uiState.isSearchOpen) {
+    BackHandler(
+        enabled = uiState.isPresentationMode || uiState.isZenMode ||
+            uiState.isLinkMode || uiState.isMultiSelectMode || uiState.isSearchOpen
+    ) {
         when {
+            uiState.isPresentationMode -> viewModel.exitPresentationMode()
+            uiState.isZenMode -> viewModel.exitZenMode()
             uiState.isLinkMode -> viewModel.cancelLinkMode()
             uiState.isMultiSelectMode -> viewModel.clearSelection()
             uiState.isSearchOpen -> viewModel.closeSearch()
@@ -223,10 +248,13 @@ fun CanvasScreen(
         )
     }
 
-    LaunchedEffect(viewportSize, uiState.visibleNodes.isNotEmpty()) {
+    LaunchedEffect(viewportSize, uiState.visibleNodes.isNotEmpty(), initialFocusNodeId) {
         if (!hasPerformedInitialFit && viewportSize.width > 0 && uiState.visibleNodes.isNotEmpty()) {
             fitVisibleMap(uiState.visibleNodes, animated = false)
             hasPerformedInitialFit = true
+            if (initialFocusNodeId != null && initialFocusNodeId > 0L) {
+                viewModel.focusDeepLinkNode(initialFocusNodeId)
+            }
         }
     }
 
@@ -265,65 +293,122 @@ fun CanvasScreen(
         ) { mode ->
             when (mode) {
                 MapViewMode.CANVAS -> {
-                    CanvasViewport(
-                        layoutType = uiState.layoutType,
-                        visibleNodes = uiState.visibleNodes,
-                        links = uiState.links,
-                        linkedNodeIds = uiState.linkedNodeIds,
-                        progressByNodeId = uiState.progressByNodeId,
-                        hiddenCounts = uiState.hiddenCounts,
-                        selectedNodeIds = uiState.selectedNodeIds,
-                        isMultiSelectMode = uiState.isMultiSelectMode,
-                        linkSourceNodeId = uiState.linkSourceNodeId,
-                        searchActive = searchActive,
-                        searchMatchIds = searchMatchSet,
-                        highlightedNodeId = uiState.highlightedNodeId,
-                        dragOffsetsDp = uiState.dragOffsetsDp,
-                        measuredSizesDp = measuredSizes,
-                        panOffsetPx = panOffsetPx,
-                        scale = scale,
-                        viewportSize = viewportSize,
-                        showDotGrid = uiState.showDotGrid,
-                        imageStorage = imageStorage,
-                        onViewportSizeChanged = { viewportSize = it },
-                        onPanZoom = { panDelta, zoomFactor, centroid ->
-                            val oldScale = scale
-                            val newScale = (oldScale * zoomFactor).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                            val effectiveZoom = newScale / oldScale
-                            val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
-                            val focalFromCenter = centroid - center
-                            panOffsetPx = if (centroid != Offset.Unspecified && zoomFactor != 1f) {
-                                (panOffsetPx - focalFromCenter) * effectiveZoom + focalFromCenter + panDelta
-                            } else {
-                                panOffsetPx + panDelta
-                            }
-                            scale = newScale
-                        },
-                        onTapEmptyCanvas = { viewModel.selectNode(null) },
-                        onDoubleTapEmptyCanvas = { resetToRoot() },
-                        onNodeMeasured = { nodeId, sizeDp ->
-                            measuredSizes[nodeId] = sizeDp
-                            viewModel.updateMeasuredSize(nodeId, sizeDp)
-                        },
-                        onNodeTap = { nodeId -> viewModel.selectNode(nodeId) },
-                        onNodeDoubleTap = { nodeId ->
-                            if (!uiState.isMultiSelectMode && !uiState.isLinkMode) {
-                                viewModel.selectNode(nodeId)
-                                nodeToEditText = uiState.allNodes.firstOrNull { it.id == nodeId }
-                            }
-                        },
-                        onNodeLongPress = { nodeId ->
-                            if (!uiState.isLinkMode) {
-                                viewModel.enterMultiSelectWith(nodeId)
-                            }
-                        },
-                        onNodeDragBy = { nodeId, dx, dy -> viewModel.onNodeDragBy(nodeId, dx, dy) },
-                        onNodeDragEnd = { nodeId -> viewModel.onNodeDragEnd(nodeId) },
-                        onNodeDragCancel = { viewModel.onNodeDragCancel() },
-                        onExpandNode = { nodeId -> viewModel.toggleCollapse(nodeId) },
-                        onLinkClick = { link -> editingLink = link },
-                        onImageClick = { path -> fullscreenImagePath = path },
-                    )
+                    val activePresNodeId = if (uiState.isPresentationMode) {
+                        uiState.presentationSlides.getOrNull(uiState.presentationSlideIndex)
+                    } else null
+                    val presentationFocusIds = remember(
+                        uiState.isPresentationMode, activePresNodeId, uiState.allNodes
+                    ) {
+                        if (!uiState.isPresentationMode || activePresNodeId == null) null
+                        else {
+                            val sub = NodeGeometry.computeSubtreeIds(activePresNodeId, uiState.allNodes).toSet()
+                            val anc = NodeGeometry.collectAncestorIds(activePresNodeId, uiState.allNodes).toSet()
+                            sub + anc + activePresNodeId
+                        }
+                    }
+
+                    if (uiState.layoutType == MapLayoutType.MATRIX && !uiState.isPresentationMode) {
+                        MatrixLayoutView(
+                            allNodes = uiState.allNodes,
+                            selectedNodeId = uiState.selectedNodeId,
+                            progressByNodeId = uiState.progressByNodeId,
+                            autoNumbering = uiState.map?.autoNumbering ?: false,
+                            autoNumbers = uiState.autoNumbers,
+                            showSumRollup = uiState.map?.showSumRollup ?: false,
+                            sumRollups = uiState.sumRollups,
+                            searchActive = searchActive,
+                            searchMatchIds = searchMatchSet,
+                            highlightedNodeId = uiState.highlightedNodeId,
+                            isLayoutLocked = uiState.isLayoutLocked,
+                            topContentPaddingDp = when {
+                                uiState.isZenMode -> 84f
+                                uiState.isSearchOpen -> 268f
+                                else -> 132f
+                            },
+                            onSelectNode = { viewModel.selectNode(it) },
+                            onOpenDetails = { id -> detailsTargetNodeId = id },
+                            onAddChild = { viewModel.addChildToNode(it, fromOutline = false) },
+                            onInterMapLinkTap = onJumpToMapNode,
+                        )
+                    } else {
+                        CanvasViewport(
+                            layoutType = uiState.layoutType,
+                            visibleNodes = uiState.visibleNodes,
+                            links = uiState.links,
+                            groups = uiState.groups,
+                            linkedNodeIds = uiState.linkedNodeIds,
+                            progressByNodeId = uiState.progressByNodeId,
+                            autoNumbering = uiState.map?.autoNumbering ?: false,
+                            autoNumbers = uiState.autoNumbers,
+                            showSumRollup = uiState.map?.showSumRollup ?: false,
+                            sumRollups = uiState.sumRollups,
+                            handDrawnStyle = uiState.map?.handDrawnStyle ?: false,
+                            animatedConnectors = uiState.map?.animatedConnectors ?: false,
+                            isLayoutLocked = uiState.isLayoutLocked,
+                            presentationFocusIds = presentationFocusIds,
+                            hiddenCounts = uiState.hiddenCounts,
+                            selectedNodeIds = uiState.selectedNodeIds,
+                            isMultiSelectMode = uiState.isMultiSelectMode,
+                            linkSourceNodeId = uiState.linkSourceNodeId,
+                            searchActive = searchActive,
+                            searchMatchIds = searchMatchSet,
+                            highlightedNodeId = uiState.highlightedNodeId,
+                            dragOffsetsDp = uiState.dragOffsetsDp,
+                            measuredSizesDp = measuredSizes,
+                            panOffsetPx = panOffsetPx,
+                            scale = scale,
+                            viewportSize = viewportSize,
+                            showDotGrid = uiState.showDotGrid,
+                            imageStorage = imageStorage,
+                            onViewportSizeChanged = { viewportSize = it },
+                            onPanZoom = { panDelta, zoomFactor, centroid ->
+                                val oldScale = scale
+                                val newScale = (oldScale * zoomFactor).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                                val effectiveZoom = newScale / oldScale
+                                val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+                                val focalFromCenter = centroid - center
+                                panOffsetPx = if (centroid != Offset.Unspecified && zoomFactor != 1f) {
+                                    (panOffsetPx - focalFromCenter) * effectiveZoom + focalFromCenter + panDelta
+                                } else {
+                                    panOffsetPx + panDelta
+                                }
+                                scale = newScale
+                            },
+                            onTapEmptyCanvas = {
+                                if (!uiState.isPresentationMode) viewModel.selectNode(null)
+                            },
+                            onDoubleTapEmptyCanvas = { resetToRoot() },
+                            onNodeMeasured = { nodeId, sizeDp ->
+                                measuredSizes[nodeId] = sizeDp
+                                viewModel.updateMeasuredSize(nodeId, sizeDp)
+                            },
+                            onNodeTap = { nodeId ->
+                                if (!uiState.isPresentationMode) viewModel.selectNode(nodeId)
+                            },
+                            onNodeDoubleTap = { nodeId ->
+                                if (!uiState.isPresentationMode && !uiState.isLayoutLocked &&
+                                    !uiState.isMultiSelectMode && !uiState.isLinkMode
+                                ) {
+                                    viewModel.selectNode(nodeId)
+                                    nodeToEditText = uiState.allNodes.firstOrNull { it.id == nodeId }
+                                }
+                            },
+                            onNodeLongPress = { nodeId ->
+                                if (!uiState.isPresentationMode && !uiState.isLayoutLocked && !uiState.isLinkMode) {
+                                    viewModel.enterMultiSelectWith(nodeId)
+                                }
+                            },
+                            onNodeDragBy = { nodeId, dx, dy ->
+                                if (!uiState.isLayoutLocked) viewModel.onNodeDragBy(nodeId, dx, dy)
+                            },
+                            onNodeDragEnd = { nodeId -> viewModel.onNodeDragEnd(nodeId) },
+                            onNodeDragCancel = { viewModel.onNodeDragCancel() },
+                            onExpandNode = { nodeId -> viewModel.toggleCollapse(nodeId) },
+                            onLinkClick = { link -> if (!uiState.isLayoutLocked) editingLink = link },
+                            onImageClick = { path -> fullscreenImagePath = path },
+                            onInterMapLinkTap = onJumpToMapNode,
+                        )
+                    }
                 }
 
                 MapViewMode.OUTLINE -> {
@@ -367,81 +452,143 @@ fun CanvasScreen(
             }
         }
 
-        // Top Control Stack
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            when {
-                uiState.isLinkMode -> {
-                    LinkModeBanner(onCancel = viewModel::cancelLinkMode)
-                }
+        // Presentation Mode Overlays
+        if (uiState.isPresentationMode) {
+            val activeSlideNodeId = uiState.presentationSlides.getOrNull(uiState.presentationSlideIndex)
+            val activeSlideNode = activeSlideNodeId?.let { id -> uiState.allNodes.firstOrNull { it.id == id } }
+            PresentationModeTopBar(
+                slideIndex = uiState.presentationSlideIndex,
+                slideCount = uiState.presentationSlides.size,
+                activeNode = activeSlideNode,
+                onExit = viewModel::exitPresentationMode,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+            PresentationModeBottomControls(
+                slideIndex = uiState.presentationSlideIndex,
+                slideCount = uiState.presentationSlides.size,
+                activeNote = activeSlideNode?.note,
+                onPrev = { viewModel.stepPresentationSlide(-1) },
+                onNext = { viewModel.stepPresentationSlide(1) },
+                onExit = viewModel::exitPresentationMode,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else if (uiState.isZenMode) {
+            ZenFocusFloatingBar(
+                onTimerComplete = {
+                    scope.launch { snackbarHostState.showSnackbar("Focus session complete!") }
+                },
+                onExitZenMode = viewModel::exitZenMode,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        } else {
+            // Top Control Stack
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when {
+                    uiState.isLinkMode -> {
+                        LinkModeBanner(onCancel = viewModel::cancelLinkMode)
+                    }
 
-                uiState.isMultiSelectMode -> {
-                    MultiSelectTopBar(
-                        selectedCount = uiState.selectedNodeIds.size,
-                        onClose = viewModel::clearSelection,
-                        onSelectAll = viewModel::selectAllVisible,
-                        onClear = viewModel::clearSelection,
-                    )
-                }
-
-                else -> {
-                    CanvasPrimaryTopBar(
-                        title = uiState.map?.title.orEmpty(),
-                        viewMode = uiState.viewMode,
-                        isSearchOpen = uiState.isSearchOpen,
-                        onBack = onBack,
-                        onTitleClick = { showRenameMapDialog = true },
-                        onToggleSearch = viewModel::toggleSearch,
-                        onSelectViewMode = viewModel::setViewMode,
-                    )
-                    CanvasUtilityBar(
-                        layoutType = uiState.layoutType,
-                        viewMode = uiState.viewMode,
-                        canUndo = uiState.canUndo,
-                        canRedo = uiState.canRedo,
-                        zoomPercent = (scale * 100f).roundToInt(),
-                        onUndo = viewModel::undo,
-                        onRedo = viewModel::redo,
-                        onAddFloatingNode = {
-                            val spawnX = (-panOffsetPx.x / (density * scale)) + 40f
-                            val spawnY = (-panOffsetPx.y / (density * scale)) + 40f
-                            viewModel.addFloatingNode(spawnX, spawnY)
-                        },
-                        onEnterMultiSelect = { viewModel.enterMultiSelectWith(null) },
-                        onOpenLayoutPicker = { showLayoutPicker = true },
-                        onResetZoom = { fitVisibleMap(uiState.visibleNodes, animated = true) },
-                        onOpenAiImport = {
-                            val sel = uiState.selectedNode
-                            onOpenAiImport(sel?.id, sel?.text)
-                        },
-                        onExportJson = { showExportSheet = true },
-                    )
-                    AnimatedVisibility(visible = uiState.isSearchOpen) {
-                        InMapSearchBar(
-                            query = uiState.searchQuery,
-                            selectedFilter = uiState.searchFilter,
-                            matchCount = uiState.searchMatchNodeIds.size,
-                            activeMatchIndex = uiState.activeSearchMatchIndex,
-                            onQueryChanged = viewModel::onSearchQueryChanged,
-                            onFilterSelected = viewModel::onSearchFilterSelected,
-                            onPrevMatch = viewModel::jumpToPreviousSearchMatch,
-                            onNextMatch = viewModel::jumpToNextSearchMatch,
-                            onClose = viewModel::closeSearch,
+                    uiState.isMultiSelectMode -> {
+                        MultiSelectTopBar(
+                            selectedCount = uiState.selectedNodeIds.size,
+                            onClose = viewModel::clearSelection,
+                            onSelectAll = viewModel::selectAllVisible,
+                            onClear = viewModel::clearSelection,
                         )
+                    }
+
+                    else -> {
+                        CanvasPrimaryTopBar(
+                            title = uiState.map?.title.orEmpty(),
+                            viewMode = uiState.viewMode,
+                            isSearchOpen = uiState.isSearchOpen,
+                            onBack = onBack,
+                            onTitleClick = { showRenameMapDialog = true },
+                            onToggleSearch = viewModel::toggleSearch,
+                            onSelectViewMode = viewModel::setViewMode,
+                        )
+                        CanvasUtilityBar(
+                            layoutType = uiState.layoutType,
+                            viewMode = uiState.viewMode,
+                            canUndo = uiState.canUndo,
+                            canRedo = uiState.canRedo,
+                            isLayoutLocked = uiState.isLayoutLocked,
+                            autoNumbering = uiState.map?.autoNumbering ?: false,
+                            showSumRollup = uiState.map?.showSumRollup ?: false,
+                            handDrawnStyle = uiState.map?.handDrawnStyle ?: false,
+                            animatedConnectors = uiState.map?.animatedConnectors ?: false,
+                            zoomPercent = (scale * 100f).roundToInt(),
+                            onUndo = viewModel::undo,
+                            onRedo = viewModel::redo,
+                            onToggleLock = viewModel::toggleLayoutLock,
+                            onAddFloatingNode = {
+                                if (!uiState.isLayoutLocked) {
+                                    val spawnX = (-panOffsetPx.x / (density * scale)) + 40f
+                                    val spawnY = (-panOffsetPx.y / (density * scale)) + 40f
+                                    viewModel.addFloatingNode(spawnX, spawnY)
+                                }
+                            },
+                            onEnterMultiSelect = {
+                                if (!uiState.isLayoutLocked) viewModel.enterMultiSelectWith(null)
+                            },
+                            onOpenLayoutPicker = { showLayoutPicker = true },
+                            onResetZoom = { fitVisibleMap(uiState.visibleNodes, animated = true) },
+                            onOpenAiImport = {
+                                val sel = uiState.selectedNode
+                                onOpenAiImport(sel?.id, sel?.text)
+                            },
+                            onOpenAiExpand = {
+                                val target = uiState.selectedNode ?: uiState.allNodes.firstOrNull { it.isMainRoot }
+                                if (target != null) aiExpandTargetNode = target
+                            },
+                            onOpenAiSummarize = {
+                                val target = uiState.selectedNode ?: uiState.allNodes.firstOrNull { it.isMainRoot }
+                                if (target != null) aiSummarizeTargetNode = target
+                            },
+                            onToggleAutoNumbering = viewModel::toggleAutoNumbering,
+                            onToggleShowSumRollup = viewModel::toggleShowSumRollup,
+                            onToggleHandDrawnStyle = viewModel::toggleHandDrawnStyle,
+                            onToggleAnimatedConnectors = viewModel::toggleAnimatedConnectors,
+                            onOpenVisualGroups = { showGroupSheet = true },
+                            onEnterPresentation = viewModel::enterPresentationMode,
+                            onEnterZenMode = viewModel::enterZenMode,
+                            onExportJson = { showExportSheet = true },
+                        )
+                        AnimatedVisibility(visible = uiState.isSearchOpen) {
+                            InMapSearchBar(
+                                query = uiState.searchQuery,
+                                replaceQuery = uiState.replaceQuery,
+                                selectedFilter = uiState.searchFilter,
+                                matchCount = uiState.searchMatchNodeIds.size,
+                                activeMatchIndex = uiState.activeSearchMatchIndex,
+                                onQueryChanged = viewModel::onSearchQueryChanged,
+                                onReplaceQueryChanged = viewModel::onReplaceQueryChanged,
+                                onReplaceOne = { viewModel.replaceInMap(replaceAll = false) },
+                                onReplaceAll = { viewModel.replaceInMap(replaceAll = true) },
+                                onFilterSelected = viewModel::onSearchFilterSelected,
+                                onPrevMatch = viewModel::jumpToPreviousSearchMatch,
+                                onNextMatch = viewModel::jumpToNextSearchMatch,
+                                onClose = viewModel::closeSearch,
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Gesture hint when idle
+        // Gesture hint when idle (not in Presentation/Zen)
         AnimatedVisibility(
-            visible = uiState.viewMode == MapViewMode.CANVAS &&
+            visible = !uiState.isPresentationMode &&
+                !uiState.isZenMode &&
+                uiState.viewMode == MapViewMode.CANVAS &&
+                uiState.layoutType != MapLayoutType.MATRIX &&
                 uiState.selectedNodeIds.isEmpty() &&
                 !uiState.isLinkMode &&
                 uiState.visibleNodes.isNotEmpty(),
@@ -458,7 +605,10 @@ fun CanvasScreen(
                 border = BorderStroke(1.dp, extras.subtleBorder.copy(alpha = 0.7f)),
             ) {
                 Text(
-                    text = stringResource(R.string.canvas_hint_bar),
+                    text = stringResource(
+                        if (uiState.isLayoutLocked) R.string.canvas_locked_hint
+                        else R.string.canvas_hint_bar
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -478,7 +628,9 @@ fun CanvasScreen(
             label = "fit_fab_offset",
         )
         AnimatedVisibility(
-            visible = uiState.viewMode == MapViewMode.CANVAS,
+            visible = !uiState.isPresentationMode &&
+                uiState.viewMode == MapViewMode.CANVAS &&
+                uiState.layoutType != MapLayoutType.MATRIX,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -486,21 +638,38 @@ fun CanvasScreen(
                 .navigationBarsPadding()
                 .padding(end = 16.dp, bottom = fitButtonBottomPadding),
         ) {
-            SmallFloatingActionButton(
-                onClick = { fitVisibleMap(uiState.visibleNodes, animated = true) },
-                shape = CircleShape,
-                containerColor = extras.toolbarSurface.copy(alpha = 0.94f),
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("fit_screen_fab"),
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.End,
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.CenterFocusStrong,
-                    contentDescription = stringResource(R.string.action_fit_screen),
-                    modifier = Modifier.size(22.dp),
+                MiniMapNavigator(
+                    expanded = showMiniMap,
+                    nodes = uiState.visibleNodes,
+                    measuredSizesDp = measuredSizes,
+                    panOffsetPx = panOffsetPx,
+                    scale = scale,
+                    viewportSize = viewportSize,
+                    onToggleExpanded = { showMiniMap = !showMiniMap },
+                    onPanToWorldPoint = { wx, wy ->
+                        panOffsetPx = Offset(-wx * density * scale, -wy * density * scale)
+                    },
                 )
+                SmallFloatingActionButton(
+                    onClick = { fitVisibleMap(uiState.visibleNodes, animated = true) },
+                    shape = CircleShape,
+                    containerColor = extras.toolbarSurface.copy(alpha = 0.94f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("fit_screen_fab"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CenterFocusStrong,
+                        contentDescription = stringResource(R.string.action_fit_screen),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
         }
 
@@ -515,6 +684,7 @@ fun CanvasScreen(
 
         // Single-Select Contextual Bottom Toolbar
         val selectedSingle = if (
+            !uiState.isPresentationMode &&
             uiState.viewMode == MapViewMode.CANVAS &&
             !uiState.isMultiSelectMode &&
             !uiState.isLinkMode
@@ -535,10 +705,13 @@ fun CanvasScreen(
                     isStandaloneNode = node.parentId == null,
                     hasChildren = node.id in uiState.nodeIdsWithChildren,
                     isCollapsed = node.isCollapsed,
+                    isLayoutLocked = uiState.isLayoutLocked,
                     onAddChild = viewModel::addChildToSelected,
                     onAddSibling = viewModel::addSiblingToSelected,
                     onEdit = { nodeToEditText = node },
                     onDetails = { detailsTargetNodeId = node.id },
+                    onAiExpand = { aiExpandTargetNode = node },
+                    onGroup = { showGroupSheet = true },
                     onLink = viewModel::startLinkModeFromSelected,
                     onColor = { showColorSheet = true },
                     onShape = { showShapeSheet = true },
@@ -619,6 +792,13 @@ fun CanvasScreen(
                     imagePath = imgPath,
                 )
             },
+            onSaveMath = { numericVal, unit ->
+                viewModel.updateNodeMath(detailsNode.id, numericVal, unit)
+            },
+            onOpenInterMapLinkPicker = {
+                interMapPickerNodeId = detailsNode.id
+            },
+            onJumpToLinkedNode = onJumpToMapNode,
             onAddChecklistItem = { text -> viewModel.addChecklistItem(detailsNode.id, text) },
             onToggleChecklistItem = { itemId, isDone -> viewModel.toggleChecklistItem(itemId, isDone) },
             onUpdateChecklistItemText = { itemId, text -> viewModel.updateChecklistItemText(itemId, text) },
@@ -626,6 +806,72 @@ fun CanvasScreen(
             onDeleteChecklistItem = { itemId -> viewModel.deleteChecklistItem(itemId) },
             onOpenFullscreenImage = { path -> fullscreenImagePath = path },
             onDismiss = { detailsTargetNodeId = null },
+        )
+    }
+
+    if (showGroupSheet) {
+        VisualGroupSheet(
+            selectedNodeIds = uiState.selectedNodeIds,
+            allNodes = uiState.allNodes,
+            existingGroups = uiState.groups,
+            onCreateGroup = { type, style, label, colorHex, memberIds ->
+                viewModel.createVisualGroup(type, style, label, colorHex, memberIds)
+            },
+            onDeleteGroup = viewModel::deleteVisualGroup,
+            onDismiss = { showGroupSheet = false },
+        )
+    }
+
+    interMapPickerNodeId?.let { sourceNodeId ->
+        val srcNode = uiState.allNodes.firstOrNull { it.id == sourceNodeId }
+        InterMapLinkPickerSheet(
+            currentLinkedMapId = srcNode?.linkedMapId,
+            currentLinkedNodeId = srcNode?.linkedNodeId,
+            allMaps = uiState.allMaps,
+            loadNodesForMap = { targetMapId -> viewModel.getNodesForMapOnce(targetMapId) },
+            onSelectTarget = { targetMapId, targetNodeId ->
+                viewModel.updateNodeInterMapLink(sourceNodeId, targetMapId, targetNodeId)
+            },
+            onClearLink = {
+                viewModel.updateNodeInterMapLink(sourceNodeId, null, null)
+            },
+            onDismiss = { interMapPickerNodeId = null },
+        )
+    }
+
+    aiExpandTargetNode?.let { target ->
+        val parentText = target.parentId?.let { pId -> uiState.allNodes.firstOrNull { it.id == pId }?.text }
+        AiExpandNodeSheet(
+            nodeText = target.text,
+            mapTitle = uiState.map?.title.orEmpty(),
+            parentText = parentText,
+            geminiClient = geminiClient,
+            onAttachSelected = { items ->
+                viewModel.attachAiExpandedChildren(target.id, items)
+            },
+            onDismiss = { aiExpandTargetNode = null },
+        )
+    }
+
+    aiSummarizeTargetNode?.let { target ->
+        val outline = remember(target.id, uiState.allNodes) {
+            viewModel.buildBranchOutlineText(target.id)
+        }
+        AiSummarizeBranchSheet(
+            branchTitle = target.text,
+            branchOutline = outline,
+            geminiClient = geminiClient,
+            onSaveToNote = { summary -> viewModel.saveSummaryToNodeNote(target.id, summary) },
+            onAddAsCallout = { summary ->
+                viewModel.createVisualGroup(
+                    type = NodeGroupType.CALLOUT,
+                    style = NodeGroupStyle.SPEECH,
+                    label = summary.take(80),
+                    colorHex = "#6366F1",
+                    memberNodeIds = listOf(target.id),
+                )
+            },
+            onDismiss = { aiSummarizeTargetNode = null },
         )
     }
 
@@ -860,14 +1106,29 @@ private fun CanvasUtilityBar(
     viewMode: MapViewMode,
     canUndo: Boolean,
     canRedo: Boolean,
+    isLayoutLocked: Boolean,
+    autoNumbering: Boolean,
+    showSumRollup: Boolean,
+    handDrawnStyle: Boolean,
+    animatedConnectors: Boolean,
     zoomPercent: Int,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onToggleLock: () -> Unit,
     onAddFloatingNode: () -> Unit,
     onEnterMultiSelect: () -> Unit,
     onOpenLayoutPicker: () -> Unit,
     onResetZoom: () -> Unit,
     onOpenAiImport: () -> Unit,
+    onOpenAiExpand: () -> Unit,
+    onOpenAiSummarize: () -> Unit,
+    onToggleAutoNumbering: () -> Unit,
+    onToggleShowSumRollup: () -> Unit,
+    onToggleHandDrawnStyle: () -> Unit,
+    onToggleAnimatedConnectors: () -> Unit,
+    onOpenVisualGroups: () -> Unit,
+    onEnterPresentation: () -> Unit,
+    onEnterZenMode: () -> Unit,
     onExportJson: () -> Unit,
 ) {
     val extras = MindFlowTheme.extras
@@ -888,9 +1149,9 @@ private fun CanvasUtilityBar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = onUndo,
-                    enabled = canUndo,
+                    enabled = canUndo && !isLayoutLocked,
                     modifier = Modifier
-                        .alpha(if (canUndo) 1f else 0.35f)
+                        .alpha(if (canUndo && !isLayoutLocked) 1f else 0.35f)
                         .testTag("undo_button"),
                 ) {
                     Icon(
@@ -902,9 +1163,9 @@ private fun CanvasUtilityBar(
                 }
                 IconButton(
                     onClick = onRedo,
-                    enabled = canRedo,
+                    enabled = canRedo && !isLayoutLocked,
                     modifier = Modifier
-                        .alpha(if (canRedo) 1f else 0.35f)
+                        .alpha(if (canRedo && !isLayoutLocked) 1f else 0.35f)
                         .testTag("redo_button"),
                 ) {
                     Icon(
@@ -914,10 +1175,27 @@ private fun CanvasUtilityBar(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+                IconButton(
+                    onClick = onToggleLock,
+                    modifier = Modifier.testTag("lock_layout_button"),
+                ) {
+                    Icon(
+                        imageVector = if (isLayoutLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                        contentDescription = stringResource(
+                            if (isLayoutLocked) R.string.action_unlock_layout else R.string.action_lock_layout
+                        ),
+                        tint = if (isLayoutLocked) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
                 if (viewMode == MapViewMode.CANVAS) {
                     IconButton(
                         onClick = onAddFloatingNode,
-                        modifier = Modifier.testTag("add_floating_node_button"),
+                        enabled = !isLayoutLocked,
+                        modifier = Modifier
+                            .alpha(if (isLayoutLocked) 0.35f else 1f)
+                            .testTag("add_floating_node_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.NoteAdd,
@@ -928,7 +1206,10 @@ private fun CanvasUtilityBar(
                     }
                     IconButton(
                         onClick = onEnterMultiSelect,
-                        modifier = Modifier.testTag("multi_select_toggle_button"),
+                        enabled = !isLayoutLocked,
+                        modifier = Modifier
+                            .alpha(if (isLayoutLocked) 0.35f else 1f)
+                            .testTag("multi_select_toggle_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Checklist,
@@ -976,7 +1257,7 @@ private fun CanvasUtilityBar(
                     )
                 }
 
-                if (viewMode == MapViewMode.CANVAS) {
+                if (viewMode == MapViewMode.CANVAS && layoutType != MapLayoutType.MATRIX) {
                     Box(
                         modifier = Modifier
                             .width(1.dp)
@@ -1026,10 +1307,24 @@ private fun CanvasUtilityBar(
                         onDismissRequest = { overflowExpanded = false },
                     ) {
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_import_expand)) },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null)
+                            text = { Text(stringResource(R.string.ai_expand_node_title)) },
+                            leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenAiExpand()
                             },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ai_summarize_branch_title)) },
+                            leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenAiSummarize()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_import_expand)) },
+                            leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null) },
                             onClick = {
                                 overflowExpanded = false
                                 onOpenAiImport()
@@ -1037,10 +1332,80 @@ private fun CanvasUtilityBar(
                             modifier = Modifier.testTag("canvas_menu_ai_import"),
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_export)) },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.DataObject, contentDescription = null)
+                            text = { Text(stringResource(R.string.sheet_group_title)) },
+                            leadingIcon = { Icon(Icons.Outlined.Workspaces, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenVisualGroups()
                             },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "${if (autoNumbering) "✓ " else ""}${stringResource(R.string.toggle_auto_numbering)}"
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Outlined.FormatListNumbered, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onToggleAutoNumbering()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "${if (showSumRollup) "✓ " else ""}${stringResource(R.string.toggle_sum_rollup)}"
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Outlined.Functions, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onToggleShowSumRollup()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "${if (handDrawnStyle) "✓ " else ""}${stringResource(R.string.toggle_hand_drawn)}"
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Outlined.Brush, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onToggleHandDrawnStyle()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "${if (animatedConnectors) "✓ " else ""}${stringResource(R.string.toggle_animated_connectors)}"
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Outlined.Timeline, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onToggleAnimatedConnectors()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.mode_presentation)) },
+                            leadingIcon = { Icon(Icons.Outlined.Slideshow, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onEnterPresentation()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.mode_zen)) },
+                            leadingIcon = { Icon(Icons.Outlined.SelfImprovement, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onEnterZenMode()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_export)) },
+                            leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null) },
                             onClick = {
                                 overflowExpanded = false
                                 onExportJson()
@@ -1057,10 +1422,14 @@ private fun CanvasUtilityBar(
 @Composable
 private fun InMapSearchBar(
     query: String,
+    replaceQuery: String,
     selectedFilter: MapSearchFilter,
     matchCount: Int,
     activeMatchIndex: Int,
     onQueryChanged: (String) -> Unit,
+    onReplaceQueryChanged: (String) -> Unit,
+    onReplaceOne: () -> Unit,
+    onReplaceAll: () -> Unit,
     onFilterSelected: (MapSearchFilter) -> Unit,
     onPrevMatch: () -> Unit,
     onNextMatch: () -> Unit,
@@ -1134,6 +1503,43 @@ private fun InMapSearchBar(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(R.string.action_clear_search),
                     )
+                }
+            }
+
+            // Find & Replace bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                OutlinedTextField(
+                    value = replaceQuery,
+                    onValueChange = onReplaceQueryChanged,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.search_replace_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("in_map_replace_input"),
+                )
+                TextButton(
+                    onClick = onReplaceOne,
+                    enabled = query.isNotBlank() && matchCount > 0,
+                    modifier = Modifier.testTag("search_replace_one_button"),
+                ) {
+                    Text(stringResource(R.string.action_replace), style = MaterialTheme.typography.labelSmall)
+                }
+                TextButton(
+                    onClick = onReplaceAll,
+                    enabled = query.isNotBlank() && matchCount > 0,
+                    modifier = Modifier.testTag("search_replace_all_button"),
+                ) {
+                    Text(stringResource(R.string.action_replace_all), style = MaterialTheme.typography.labelSmall)
                 }
             }
 

@@ -14,8 +14,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         NodeChecklistItemEntity::class,
         NodeLinkEntity::class,
         FolderEntity::class,
+        NodeGroupEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class MindFlowDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class MindFlowDatabase : RoomDatabase() {
     abstract fun nodeChecklistDao(): NodeChecklistDao
     abstract fun nodeLinkDao(): NodeLinkDao
     abstract fun folderDao(): FolderDao
+    abstract fun nodeGroupDao(): NodeGroupDao
 
     companion object {
         private const val DATABASE_NAME = "mindflow_database.db"
@@ -100,6 +102,42 @@ abstract class MindFlowDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration from Group 5 schema (v3) to Group 6 schema (v4).
+         * Adds map visual toggles, node math/deep-link fields, and node_groups table.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `mind_maps` ADD COLUMN `autoNumbering` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `mind_maps` ADD COLUMN `showSumRollup` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `mind_maps` ADD COLUMN `handDrawnStyle` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `mind_maps` ADD COLUMN `animatedConnectors` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `numericValue` REAL")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `numericUnit` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `linkedMapId` INTEGER")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `linkedNodeId` INTEGER")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `node_groups` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `mapId` INTEGER NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `memberNodeIdsJson` TEXT NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `colorHex` TEXT NOT NULL,
+                        `style` TEXT NOT NULL,
+                        FOREIGN KEY(`mapId`) REFERENCES `mind_maps`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_node_groups_mapId` ON `node_groups` (`mapId`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MindFlowDatabase? = null
 
@@ -110,7 +148,7 @@ abstract class MindFlowDatabase : RoomDatabase() {
                     MindFlowDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

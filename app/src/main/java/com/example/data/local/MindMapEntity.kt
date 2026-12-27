@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -19,6 +20,14 @@ data class MindMapEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val folderId: Long? = null,
+    @ColumnInfo(defaultValue = "0")
+    val autoNumbering: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val showSumRollup: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val handDrawnStyle: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val animatedConnectors: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_LAYOUT_TREE_RIGHT = "TREE_RIGHT"

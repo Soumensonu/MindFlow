@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Link
@@ -43,16 +44,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -68,6 +76,7 @@ import com.example.R
 import com.example.data.local.NodeEntity
 import com.example.data.local.NodeShape
 import com.example.data.media.ImageAttachmentStorage
+import com.example.domain.content.NodeMathSummary
 import com.example.domain.content.NodeProgress
 import com.example.domain.content.NodeTagsCodec
 import com.example.domain.layout.NodeGeometry
@@ -76,21 +85,27 @@ import com.example.domain.layout.WorldPoint
 import com.example.domain.layout.WorldSizeDp
 import com.example.ui.theme.MindFlowTheme
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun MindMapNodeCard(
     node: NodeEntity,
     worldPosition: WorldPoint,
     viewportCenterPx: IntOffset,
-    panOffsetPx: androidx.compose.ui.geometry.Offset,
+    panOffsetPx: Offset,
     scale: Float,
     isSelected: Boolean,
     isMultiSelectMode: Boolean,
     isLinkSource: Boolean,
     isSearchHighlighted: Boolean,
     isDimmedBySearch: Boolean,
+    isDimmedByPresentation: Boolean = false,
     hasCrossLink: Boolean,
     progress: NodeProgress,
+    autoNumber: String? = null,
+    sumSummary: NodeMathSummary? = null,
+    handDrawnStyle: Boolean = false,
+    isLayoutLocked: Boolean = false,
     hiddenDescendantCount: Int,
     imageStorage: ImageAttachmentStorage,
     onMeasuredSizeDp: (WorldSizeDp) -> Unit,
@@ -102,9 +117,11 @@ fun MindMapNodeCard(
     onDragCancel: () -> Unit,
     onExpandBadgeClick: () -> Unit,
     onImageClick: (String) -> Unit,
+    onInterMapLinkTap: ((Long, Long) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val densityValue = density.density
+    val haptics = LocalHapticFeedback.current
     val extras = MindFlowTheme.extras
     val isRoot = node.isMainRoot
 
@@ -115,6 +132,7 @@ fun MindMapNodeCard(
     val latestOnDragBy by rememberUpdatedState(onDragByWorldDp)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     val latestOnDragCancel by rememberUpdatedState(onDragCancel)
+    val latestLocked by rememberUpdatedState(isLayoutLocked)
 
     var measuredPx by remember { mutableStateOf(IntSize.Zero) }
     var thumbnail by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -126,7 +144,9 @@ fun MindMapNodeCard(
     val tags = remember(node.tagsJson) { NodeTagsCodec.decode(node.tagsJson) }
     val hasNote = node.note.isNotBlank()
     val hasUrl = node.url.isNotBlank()
-    val showIndicators = hasNote || hasUrl || hasCrossLink || tags.isNotEmpty() || progress.hasAnyProgress
+    val hasSum = sumSummary?.hasAnyNumeric == true
+    val showIndicators = hasNote || hasUrl || hasCrossLink || node.hasInterMapLink ||
+        tags.isNotEmpty() || progress.hasAnyProgress || hasSum
 
     val nodeShape: Shape = when (NodeShape.fromKey(node.shape)) {
         NodeShape.ROUNDED -> RoundedCornerShape(if (isRoot) 20.dp else 14.dp)
@@ -145,6 +165,7 @@ fun MindMapNodeCard(
         isSearchHighlighted -> BorderStroke(3.5.dp, Color(0xFFFBBF24))
         isLinkSource -> BorderStroke(3.dp, Color(0xFF38BDF8))
         isSelected -> BorderStroke(3.dp, extras.selectionHalo)
+        handDrawnStyle -> null
         isRoot -> BorderStroke(1.5.dp, Color.White.copy(alpha = 0.28f))
         node.isFloating -> BorderStroke(1.5.dp, Color.White.copy(alpha = 0.35f))
         else -> BorderStroke(1.dp, Color.Black.copy(alpha = if (extras.isDark) 0.28f else 0.10f))
@@ -154,6 +175,12 @@ fun MindMapNodeCard(
     val worldCenterY = worldPosition.y * densityValue
     val screenCenterX = viewportCenterPx.x + panOffsetPx.x + worldCenterX * scale
     val screenCenterY = viewportCenterPx.y + panOffsetPx.y + worldCenterY * scale
+
+    val finalAlpha = when {
+        isDimmedByPresentation -> 0.20f
+        isDimmedBySearch && !isSelected && !isSearchHighlighted -> 0.32f
+        else -> 1f
+    }
 
     Box(
         modifier = Modifier
@@ -176,9 +203,24 @@ fun MindMapNodeCard(
                 scaleY = scale
                 transformOrigin = TransformOrigin.Center
             }
-            .alpha(if (isDimmedBySearch && !isSelected && !isSearchHighlighted) 0.32f else 1f),
+            .alpha(finalAlpha),
         contentAlignment = Alignment.Center,
     ) {
+        val sketchyModifier = if (handDrawnStyle) {
+            Modifier.drawWithContent {
+                drawContent()
+                val sketchColor = if (isSelected) extras.selectionHalo else textColor.copy(alpha = 0.72f)
+                val path = buildSketchyBorderPath(size.width, size.height, node.id, wobblePx = 2.6f)
+                drawPath(
+                    path = path,
+                    color = sketchColor,
+                    style = Stroke(width = if (isSelected) 4.2f else 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+        } else {
+            Modifier
+        }
+
         val nodeSurfaceModifier = Modifier
             .onSizeChanged { size ->
                 if (size != measuredPx) {
@@ -194,13 +236,20 @@ fun MindMapNodeCard(
             .pointerInput(node.id) {
                 detectTapGestures(
                     onTap = { latestOnTap() },
-                    onDoubleTap = { latestOnDoubleTap() },
-                    onLongPress = { latestOnLongPress() },
+                    onDoubleTap = {
+                        if (!latestLocked) latestOnDoubleTap()
+                    },
+                    onLongPress = {
+                        if (!latestLocked) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            latestOnLongPress()
+                        }
+                    },
                 )
             }
             .then(
-                if (isSelected) {
-                    Modifier.pointerInput(node.id, true) {
+                if (isSelected && !isLayoutLocked) {
+                    Modifier.pointerInput(node.id, true, false) {
                         detectDragGestures(
                             onDragEnd = { latestOnDragEnd() },
                             onDragCancel = { latestOnDragCancel() },
@@ -218,6 +267,7 @@ fun MindMapNodeCard(
                     Modifier
                 }
             )
+            .then(sketchyModifier)
             .testTag("node_card_${node.id}")
 
         Surface(
@@ -254,9 +304,19 @@ fun MindMapNodeCard(
                     Spacer(modifier = Modifier.height(6.dp))
                 }
 
-                // Title with optional Emoji prefix
-                val displayText = remember(node.iconEmoji, node.text) {
-                    if (node.iconEmoji.isNotBlank()) "${node.iconEmoji} ${node.text}" else node.text
+                // Title with optional Auto-Number & Emoji prefix
+                val displayText = remember(autoNumber, node.iconEmoji, node.text) {
+                    buildString {
+                        if (!autoNumber.isNullOrBlank()) {
+                            append(autoNumber)
+                            append(' ')
+                        }
+                        if (node.iconEmoji.isNotBlank()) {
+                            append(node.iconEmoji)
+                            append(' ')
+                        }
+                        append(node.text)
+                    }
                 }
                 Text(
                     text = displayText,
@@ -275,7 +335,7 @@ fun MindMapNodeCard(
                     textAlign = TextAlign.Center,
                 )
 
-                // Compact Rich Indicators & Auto Progress Roll-up Bar
+                // Compact Rich Indicators, SUM Roll-up & Auto Progress Bar
                 if (showIndicators) {
                     Spacer(modifier = Modifier.height(6.dp))
                     if (progress.hasAnyProgress) {
@@ -304,7 +364,25 @@ fun MindMapNodeCard(
                         }
                     }
 
-                    if (hasNote || hasUrl || hasCrossLink || tags.isNotEmpty()) {
+                    if (hasSum && sumSummary != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.22f),
+                        ) {
+                            Text(
+                                text = "Σ ${sumSummary.formattedTotal()}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = textColor,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+
+                    if (hasNote || hasUrl || hasCrossLink || tags.isNotEmpty() || node.hasInterMapLink) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -349,6 +427,30 @@ fun MindMapNodeCard(
                                     tint = textColor.copy(alpha = 0.85f),
                                     modifier = Modifier.size(11.dp),
                                 )
+                            }
+                            if (node.hasInterMapLink && onInterMapLinkTap != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = textColor.copy(alpha = 0.2f),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            onInterMapLinkTap(node.linkedMapId!!, node.linkedNodeId!!)
+                                        }
+                                        .testTag("intermap_link_chip_${node.id}"),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                            contentDescription = stringResource(R.string.cd_jump_linked_map),
+                                            tint = textColor,
+                                            modifier = Modifier.size(10.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -421,4 +523,18 @@ fun MindMapNodeCard(
             }
         }
     }
+}
+
+private fun buildSketchyBorderPath(width: Float, height: Float, seed: Long, wobblePx: Float): Path {
+    val path = Path()
+    val s = (seed * 31L).toFloat()
+    fun wob(idx: Int): Float = sin(s + idx * 1.73f) * wobblePx
+    val inset = 2f
+    path.moveTo(inset + wob(1), inset + wob(2))
+    path.quadraticTo(width * 0.5f, inset + wob(3) * 1.2f, width - inset + wob(4), inset + wob(5))
+    path.quadraticTo(width - inset + wob(6) * 1.2f, height * 0.5f, width - inset + wob(7), height - inset + wob(8))
+    path.quadraticTo(width * 0.5f, height - inset + wob(9) * 1.2f, inset + wob(10), height - inset + wob(11))
+    path.quadraticTo(inset + wob(12) * 1.2f, height * 0.5f, inset + wob(1), inset + wob(2))
+    path.close()
+    return path
 }

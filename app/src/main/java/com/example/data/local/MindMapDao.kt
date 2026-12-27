@@ -58,4 +58,16 @@ interface MindMapDao {
 
     @Query("UPDATE mind_maps SET folderId = NULL WHERE folderId = :folderId")
     suspend fun clearFolderForMaps(folderId: Long)
+
+    @Query("UPDATE mind_maps SET autoNumbering = :enabled, updatedAt = :updatedAt WHERE id = :mapId")
+    suspend fun updateAutoNumbering(mapId: Long, enabled: Boolean, updatedAt: Long)
+
+    @Query("UPDATE mind_maps SET showSumRollup = :enabled, updatedAt = :updatedAt WHERE id = :mapId")
+    suspend fun updateShowSumRollup(mapId: Long, enabled: Boolean, updatedAt: Long)
+
+    @Query("UPDATE mind_maps SET handDrawnStyle = :enabled, updatedAt = :updatedAt WHERE id = :mapId")
+    suspend fun updateHandDrawnStyle(mapId: Long, enabled: Boolean, updatedAt: Long)
+
+    @Query("UPDATE mind_maps SET animatedConnectors = :enabled, updatedAt = :updatedAt WHERE id = :mapId")
+    suspend fun updateAnimatedConnectors(mapId: Long, enabled: Boolean, updatedAt: Long)
 }

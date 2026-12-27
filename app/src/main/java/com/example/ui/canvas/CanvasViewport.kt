@@ -2,6 +2,11 @@ package com.example.ui.canvas
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -37,11 +42,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -56,8 +65,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.data.local.LinkLineStyle
 import com.example.data.local.NodeEntity
+import com.example.data.local.NodeGroupEntity
+import com.example.data.local.NodeGroupStyle
+import com.example.data.local.NodeGroupType
 import com.example.data.local.NodeLinkEntity
 import com.example.data.media.ImageAttachmentStorage
+import com.example.domain.content.NodeGroupIdsCodec
+import com.example.domain.content.NodeMathSummary
 import com.example.domain.content.NodeProgress
 import com.example.domain.layout.BezierAnchorHelper
 import com.example.domain.layout.MapLayoutType
@@ -74,17 +88,30 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Infinite-feeling dot-grid canvas with layout-aware color-matched Cubic Bezier branches,
- * curved Cross-Link relationship arrows with clickable labels, smooth animated layout morphs,
- * multi-select dragging, rich node cards, and in-map search highlighting.
+ * 60 FPS infinite-feeling dot-grid canvas featuring:
+ * - drawWithCache backdrop dot-grid
+ * - viewport culling skipping off-screen node cards
+ * - visual grouping overlays (BOUNDARY, SUMMARY braces, CALLOUT speech bubbles)
+ * - BRACE_MAP curly brace connectors & deterministic hand-drawn wobble paths
+ * - animated dashed Cross-Link arrows (paused when locked)
+ * - auto-numbers, SUM roll-ups, inter-map deep link chips, and presentation dimming
  */
 @Composable
 fun CanvasViewport(
     layoutType: MapLayoutType,
     visibleNodes: List<NodeEntity>,
     links: List<NodeLinkEntity>,
+    groups: List<NodeGroupEntity> = emptyList(),
     linkedNodeIds: Set<Long>,
     progressByNodeId: Map<Long, NodeProgress>,
+    autoNumbering: Boolean = false,
+    autoNumbers: Map<Long, String> = emptyMap(),
+    showSumRollup: Boolean = false,
+    sumRollups: Map<Long, NodeMathSummary> = emptyMap(),
+    handDrawnStyle: Boolean = false,
+    animatedConnectors: Boolean = false,
+    isLayoutLocked: Boolean = false,
+    presentationFocusIds: Set<Long>? = null,
     hiddenCounts: Map<Long, Int>,
     selectedNodeIds: Set<Long>,
     isMultiSelectMode: Boolean,
@@ -113,6 +140,7 @@ fun CanvasViewport(
     onExpandNode: (Long) -> Unit,
     onLinkClick: (NodeLinkEntity) -> Unit,
     onImageClick: (String) -> Unit,
+    onInterMapLinkTap: ((Long, Long) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val densityValue = LocalDensity.current.density
@@ -121,6 +149,23 @@ fun CanvasViewport(
     val latestOnPanZoom by rememberUpdatedState(onPanZoom)
     val latestOnTapEmpty by rememberUpdatedState(onTapEmptyCanvas)
     val latestOnDoubleTapEmpty by rememberUpdatedState(onDoubleTapEmptyCanvas)
+
+    // Smooth animated dash offset for Cross-Link curves (paused during Lock Layout)
+    val dashPhase = if (animatedConnectors && !isLayoutLocked && links.isNotEmpty()) {
+        val infiniteTransition = rememberInfiniteTransition(label = "connector_flow")
+        val phase by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 48f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "dash_phase",
+        )
+        phase
+    } else {
+        0f
+    }
 
     val viewportCenterPx = remember(viewportSize) {
         IntOffset(viewportSize.width / 2, viewportSize.height / 2)
@@ -195,6 +240,14 @@ fun CanvasViewport(
         val midpoint: Offset,
     )
 
+    data class ComputedGroupBox(
+        val group: NodeGroupEntity,
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+    )
+
     val centerX = viewportSize.width / 2f + panOffsetPx.x
     val centerY = viewportSize.height / 2f + panOffsetPx.y
     val toScreen: (Float, Float) -> Offset = { wx, wy ->
@@ -220,7 +273,6 @@ fun CanvasViewport(
             val dy = pTargetCenter.y - pStart.y
             val dist = hypot(dx, dy).coerceAtLeast(1f)
 
-            // Perpendicular arch so relationship arrows curve cleanly away from tree branches
             val nx = -dy / dist
             val ny = dx / dist
             val archMagnitude = (dist * 0.18f).coerceIn(28f * scale, 110f * scale)
@@ -229,7 +281,6 @@ fun CanvasViewport(
                 y = (pStart.y + pTargetCenter.y) / 2f + ny * archMagnitude,
             )
 
-            // Pull arrowhead back cleanly to the perimeter of target node box
             val rx = (toSize.widthDp * densityValue * scale) / 2f + 6f * scale
             val ry = (toSize.heightDp * densityValue * scale) / 2f + 6f * scale
             val tx = pTargetCenter.x - control.x
@@ -242,8 +293,6 @@ fun CanvasViewport(
                 x = pTargetCenter.x - ux * hitFactor,
                 y = pTargetCenter.y - uy * hitFactor,
             )
-
-            // Midpoint on quadratic Bezier (t = 0.5)
             val mid = Offset(
                 x = 0.25f * pStart.x + 0.5f * control.x + 0.25f * end.x,
                 y = 0.25f * pStart.y + 0.5f * control.y + 0.25f * end.y,
@@ -251,6 +300,60 @@ fun CanvasViewport(
             ComputedLinkRender(link = link, start = pStart, control = control, end = end, midpoint = mid)
         }
     }
+
+    val groupBoxes = remember(
+        groups, visibleById, measuredSizesDp, panOffsetPx, scale, viewportSize, morphProgress.value, dragOffsetsDp
+    ) {
+        groups.mapNotNull { group ->
+            val memberNodes = NodeGroupIdsCodec.decode(group.memberNodeIdsJson)
+                .mapNotNull { visibleById[it] }
+            if (memberNodes.isEmpty()) return@mapNotNull null
+
+            val padPx = 18f * densityValue * scale
+            var minL = Float.MAX_VALUE
+            var minT = Float.MAX_VALUE
+            var maxR = -Float.MAX_VALUE
+            var maxB = -Float.MAX_VALUE
+            memberNodes.forEach { n ->
+                val p = animatedWorldPosition(n)
+                val sz = NodeGeometry.resolveNodeSize(n, measuredSizesDp)
+                val center = toScreen(p.x, p.y)
+                val hw = (sz.widthDp * densityValue * scale) / 2f
+                val hh = (sz.heightDp * densityValue * scale) / 2f
+                minL = minOf(minL, center.x - hw)
+                minT = minOf(minT, center.y - hh)
+                maxR = maxOf(maxR, center.x + hw)
+                maxB = maxOf(maxB, center.y + hh)
+            }
+            ComputedGroupBox(
+                group = group,
+                left = minL - padPx,
+                top = minT - padPx,
+                right = maxR + padPx,
+                bottom = maxB + padPx,
+            )
+        }
+    }
+
+    // Viewport culling bounds (keeps 60 FPS on large maps by skipping off-screen node cards)
+    val cullMarginPx = 280f * densityValue
+    val culledVisibleNodes = remember(
+        visibleNodes, viewportSize, panOffsetPx, scale, morphProgress.value, dragOffsetsDp, selectedNodeIds, highlightedNodeId
+    ) {
+        if (viewportSize.width == 0 || viewportSize.height == 0 || visibleNodes.size <= 35) {
+            visibleNodes
+        } else {
+            visibleNodes.filter { node ->
+                if (node.id in selectedNodeIds || node.id == highlightedNodeId) return@filter true
+                val pos = animatedWorldPosition(node)
+                val sc = toScreen(pos.x, pos.y)
+                sc.x >= -cullMarginPx && sc.x <= viewportSize.width + cullMarginPx &&
+                    sc.y >= -cullMarginPx && sc.y <= viewportSize.height + cullMarginPx
+            }
+        }
+    }
+
+    val childrenByParent = remember(visibleNodes) { visibleNodes.groupBy { it.parentId } }
 
     Box(
         modifier = modifier
@@ -300,83 +403,219 @@ fun CanvasViewport(
             }
             .testTag("mindmap_canvas_viewport"),
     ) {
-        // Layer 1: Infinite dot-grid backdrop + Tree Bezier branches + Relationship Arrows
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            if (showDotGrid) {
-                val baseStepPx = 28.dp.toPx()
-                var step = baseStepPx * scale
-                while (step < 18.dp.toPx()) step *= 2f
-                while (step > 64.dp.toPx()) step /= 2f
+        // Layer 0: Cached dot-grid backdrop via drawWithCache
+        if (showDotGrid) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val dotColor = extras.dotGridColor.copy(alpha = if (extras.isDark) 0.72f else 0.85f)
+                        val baseStepPx = 28.dp.toPx()
+                        var step = baseStepPx * scale
+                        while (step < 18.dp.toPx()) step *= 2f
+                        while (step > 64.dp.toPx()) step /= 2f
+                        val dotRadius = 1.35.dp.toPx() * scale.coerceIn(0.75f, 1.35f)
+                        val startX = ((centerX % step) + step) % step
+                        val startY = ((centerY % step) + step) % step
 
-                val startX = ((centerX % step) + step) % step
-                val startY = ((centerY % step) + step) % step
-                val dotRadius = 1.35.dp.toPx() * scale.coerceIn(0.75f, 1.35f)
-                val dotColor = extras.dotGridColor.copy(alpha = if (extras.isDark) 0.72f else 0.85f)
-
-                var y = startY
-                while (y < size.height) {
-                    var x = startX
-                    while (x < size.width) {
-                        drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, y))
-                        x += step
+                        onDrawBehind {
+                            var y = startY
+                            while (y < size.height) {
+                                var x = startX
+                                while (x < size.width) {
+                                    drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, y))
+                                    x += step
+                                }
+                                y += step
+                            }
+                        }
                     }
-                    y += step
+            )
+        }
+
+        // Layer 1: Visual Group Boundaries / Braces + Tree Branches + Animated Cross-Links
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // 1a. Visual Group overlays (Boundary boxes & Summary braces behind nodes)
+            for (gb in groupBoxes) {
+                val gColor = NodePalette.parseColor(gb.group.colorHex, Color(0xFF6366F1))
+                val gType = NodeGroupType.fromKey(gb.group.type)
+                val gStyle = NodeGroupStyle.fromKey(gb.group.style)
+                val w = (gb.right - gb.left).coerceAtLeast(16f)
+                val h = (gb.bottom - gb.top).coerceAtLeast(16f)
+
+                when (gType) {
+                    NodeGroupType.BOUNDARY -> {
+                        val radius = 16.dp.toPx() * scale
+                        val effect = if (gStyle == NodeGroupStyle.DASHED) {
+                            PathEffect.dashPathEffect(floatArrayOf(12f * scale, 8f * scale), 0f)
+                        } else null
+                        drawRoundRect(
+                            color = gColor.copy(alpha = if (extras.isDark) 0.11f else 0.08f),
+                            topLeft = Offset(gb.left, gb.top),
+                            size = Size(w, h),
+                            cornerRadius = CornerRadius(radius, radius),
+                        )
+                        drawRoundRect(
+                            color = gColor.copy(alpha = 0.72f),
+                            topLeft = Offset(gb.left, gb.top),
+                            size = Size(w, h),
+                            cornerRadius = CornerRadius(radius, radius),
+                            style = Stroke(width = (2.dp.toPx() * scale).coerceIn(1.2f, 4f), pathEffect = effect),
+                        )
+                    }
+
+                    NodeGroupType.SUMMARY -> {
+                        // Curly brace along the right edge of the enclosed group
+                        val bx = gb.right + 8.dp.toPx() * scale
+                        val midY = (gb.top + gb.bottom) / 2f
+                        val curl = (12.dp.toPx() * scale).coerceAtMost(h * 0.25f)
+                        val bracePath = Path().apply {
+                            moveTo(bx - curl * 0.5f, gb.top)
+                            quadraticTo(bx + curl * 0.3f, gb.top, bx + curl * 0.3f, gb.top + curl)
+                            lineTo(bx + curl * 0.3f, midY - curl)
+                            quadraticTo(bx + curl * 0.3f, midY, bx + curl * 1.15f, midY)
+                            quadraticTo(bx + curl * 0.3f, midY, bx + curl * 0.3f, midY + curl)
+                            lineTo(bx + curl * 0.3f, gb.bottom - curl)
+                            quadraticTo(bx + curl * 0.3f, gb.bottom, bx - curl * 0.5f, gb.bottom)
+                        }
+                        drawPath(
+                            path = bracePath,
+                            color = gColor.copy(alpha = 0.9f),
+                            style = Stroke(
+                                width = (2.4.dp.toPx() * scale).coerceIn(1.4f, 5f),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
+                        )
+                    }
+
+                    NodeGroupType.CALLOUT -> {
+                        // Anchor connector line from callout badge to enclosed node top-right
+                        val targetX = (gb.left + gb.right) / 2f
+                        val targetY = gb.top + 12.dp.toPx() * scale
+                        val bubbleBottomY = gb.top - 10.dp.toPx() * scale
+                        drawLine(
+                            color = gColor.copy(alpha = 0.85f),
+                            start = Offset(targetX, targetY),
+                            end = Offset(targetX, bubbleBottomY),
+                            strokeWidth = (2.dp.toPx() * scale).coerceIn(1.2f, 4f),
+                        )
+                    }
                 }
             }
 
-            // Tree branches
+            // 1b. Tree branches (or BRACE_MAP curly braces)
             val branchWidth = (2.8.dp.toPx() * scale).coerceIn(1.4f, 8f)
             val spineWidth = (3.8.dp.toPx() * scale).coerceIn(2f, 10f)
             val glowWidth = (7.dp.toPx() * scale).coerceIn(3f, 18f)
             val minCurveHandle = 36.dp.toPx() * scale
 
-            for (child in visibleNodes) {
-                val parentId = child.parentId ?: continue
-                val parent = visibleById[parentId] ?: continue
+            if (layoutType == MapLayoutType.BRACE_MAP) {
+                for ((parentId, kids) in childrenByParent) {
+                    if (parentId == null || kids.isEmpty()) continue
+                    val parent = visibleById[parentId] ?: continue
+                    val pPos = animatedWorldPosition(parent)
+                    val pSize = NodeGeometry.resolveNodeSize(parent, measuredSizesDp)
+                    val pEdge = toScreen(pPos.x + pSize.widthDp / 2f, pPos.y)
+                    val firstChild = kids.minByOrNull { animatedWorldPosition(it).y } ?: continue
+                    val lastChild = kids.maxByOrNull { animatedWorldPosition(it).y } ?: continue
+                    val firstY = toScreen(0f, animatedWorldPosition(firstChild).y).y
+                    val lastY = toScreen(0f, animatedWorldPosition(lastChild).y).y
+                    val braceX = pEdge.x + 22.dp.toPx() * scale
+                    val braceColor = NodePalette.parseColor(firstChild.colorHex, Color(0xFF7C9BFF))
 
-                val pPos = animatedWorldPosition(parent)
-                val cPos = animatedWorldPosition(child)
-                val pSize = NodeGeometry.resolveNodeSize(parent, measuredSizesDp)
-                val cSize = NodeGeometry.resolveNodeSize(child, measuredSizesDp)
-
-                val spec = BezierAnchorHelper.computeConnection(
-                    layoutType = layoutType,
-                    parent = parent,
-                    parentPos = pPos,
-                    parentSizeDp = pSize,
-                    child = child,
-                    childPos = cPos,
-                    childSizeDp = cSize,
-                    toScreen = toScreen,
-                    minHandlePx = minCurveHandle,
-                )
-
-                val path = Path().apply {
-                    moveTo(spec.start.x, spec.start.y)
-                    if (spec.isStraightSpine) {
-                        lineTo(spec.end.x, spec.end.y)
-                    } else {
-                        cubicTo(spec.cp1.x, spec.cp1.y, spec.cp2.x, spec.cp2.y, spec.end.x, spec.end.y)
+                    val bracePath = Path().apply {
+                        val span = (lastY - firstY).coerceAtLeast(1f)
+                        val r = (12.dp.toPx() * scale).coerceAtMost(span * 0.25f)
+                        val midY = (firstY + lastY) / 2f
+                        moveTo(pEdge.x, pEdge.y)
+                        lineTo(braceX - r * 0.4f, midY)
+                        if (kids.size > 1) {
+                            moveTo(braceX + r * 0.6f, firstY)
+                            quadraticTo(braceX, firstY, braceX, firstY + r)
+                            lineTo(braceX, midY - r)
+                            quadraticTo(braceX, midY, braceX - r * 0.5f, midY)
+                            quadraticTo(braceX, midY, braceX, midY + r)
+                            lineTo(braceX, lastY - r)
+                            quadraticTo(braceX, lastY, braceX + r * 0.6f, lastY)
+                        }
+                    }
+                    drawPath(
+                        path = bracePath,
+                        color = braceColor.copy(alpha = 0.9f),
+                        style = Stroke(width = branchWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                    for (kid in kids) {
+                        val kPos = animatedWorldPosition(kid)
+                        val kSize = NodeGeometry.resolveNodeSize(kid, measuredSizesDp)
+                        val kLeft = toScreen(kPos.x - kSize.widthDp / 2f, kPos.y)
+                        val kColor = NodePalette.parseColor(kid.colorHex, braceColor)
+                        drawLine(
+                            color = kColor.copy(alpha = 0.85f),
+                            start = Offset(braceX + (if (kids.size > 1) 4.dp.toPx() * scale else 0f), kLeft.y),
+                            end = kLeft,
+                            strokeWidth = branchWidth * 0.85f,
+                            cap = StrokeCap.Round,
+                        )
                     }
                 }
+            } else {
+                for (child in visibleNodes) {
+                    val parentId = child.parentId ?: continue
+                    val parent = visibleById[parentId] ?: continue
 
-                val branchColor = NodePalette.parseColor(child.colorHex, Color(0xFF7C9BFF))
-                val strokeW = if (spec.isStraightSpine) spineWidth else branchWidth
-                if (extras.isDark) {
+                    val pPos = animatedWorldPosition(parent)
+                    val cPos = animatedWorldPosition(child)
+                    val pSize = NodeGeometry.resolveNodeSize(parent, measuredSizesDp)
+                    val cSize = NodeGeometry.resolveNodeSize(child, measuredSizesDp)
+
+                    val spec = BezierAnchorHelper.computeConnection(
+                        layoutType = layoutType,
+                        parent = parent,
+                        parentPos = pPos,
+                        parentSizeDp = pSize,
+                        child = child,
+                        childPos = cPos,
+                        childSizeDp = cSize,
+                        toScreen = toScreen,
+                        minHandlePx = minCurveHandle,
+                    )
+
+                    val path = if (handDrawnStyle) {
+                        buildSketchyBranchPath(spec.start, spec.cp1, spec.cp2, spec.end, child.id, wobblePx = 4.2f * scale)
+                    } else {
+                        Path().apply {
+                            moveTo(spec.start.x, spec.start.y)
+                            if (spec.isStraightSpine) {
+                                lineTo(spec.end.x, spec.end.y)
+                            } else {
+                                cubicTo(spec.cp1.x, spec.cp1.y, spec.cp2.x, spec.cp2.y, spec.end.x, spec.end.y)
+                            }
+                        }
+                    }
+
+                    val branchColor = NodePalette.parseColor(child.colorHex, Color(0xFF7C9BFF))
+                    val strokeW = if (spec.isStraightSpine) spineWidth else branchWidth
+                    val isDimmedBranch = presentationFocusIds != null &&
+                        (child.id !in presentationFocusIds || parent.id !in presentationFocusIds)
+                    val branchAlpha = if (isDimmedBranch) 0.16f else if (extras.isDark) 0.92f else 0.88f
+
+                    if (extras.isDark && !isDimmedBranch) {
+                        drawPath(
+                            path = path,
+                            color = branchColor.copy(alpha = 0.14f),
+                            style = Stroke(width = glowWidth, cap = StrokeCap.Round),
+                        )
+                    }
                     drawPath(
                         path = path,
-                        color = branchColor.copy(alpha = 0.14f),
-                        style = Stroke(width = glowWidth, cap = StrokeCap.Round),
+                        color = branchColor.copy(alpha = branchAlpha),
+                        style = Stroke(width = strokeW, cap = StrokeCap.Round),
                     )
                 }
-                drawPath(
-                    path = path,
-                    color = branchColor.copy(alpha = if (extras.isDark) 0.92f else 0.88f),
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round),
-                )
             }
 
-            // Relationship Cross-Links (distinct arched Bezier arrows)
+            // 1c. Relationship Cross-Links (distinct arched Bezier arrows, optionally animated)
             val linkStrokePx = (2.3.dp.toPx() * scale).coerceIn(1.5f, 6f)
             val arrowLen = (11.dp.toPx() * scale).coerceIn(7f, 20f)
             val arrowSpread = 0.48f
@@ -384,9 +623,17 @@ fun CanvasViewport(
             for (item in linkRenders) {
                 val linkColor = NodePalette.parseColor(item.link.colorHex, Color(0xFF38BDF8))
                 val effect = when (LinkLineStyle.fromKey(item.link.lineStyle)) {
-                    LinkLineStyle.SOLID -> null
-                    LinkLineStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(14f * scale, 10f * scale), 0f)
-                    LinkLineStyle.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(3f * scale, 10f * scale), 0f)
+                    LinkLineStyle.SOLID -> if (animatedConnectors && !isLayoutLocked) {
+                        PathEffect.dashPathEffect(floatArrayOf(18f * scale, 10f * scale), -dashPhase * scale)
+                    } else null
+                    LinkLineStyle.DASHED -> PathEffect.dashPathEffect(
+                        floatArrayOf(14f * scale, 10f * scale),
+                        if (animatedConnectors && !isLayoutLocked) -dashPhase * scale else 0f,
+                    )
+                    LinkLineStyle.DOTTED -> PathEffect.dashPathEffect(
+                        floatArrayOf(3f * scale, 10f * scale),
+                        if (animatedConnectors && !isLayoutLocked) -dashPhase * scale else 0f,
+                    )
                 }
                 val linkPath = Path().apply {
                     moveTo(item.start.x, item.start.y)
@@ -398,7 +645,6 @@ fun CanvasViewport(
                     style = Stroke(width = linkStrokePx, cap = StrokeCap.Round, pathEffect = effect),
                 )
 
-                // Arrowhead aligned to end tangent
                 val angle = atan2(item.end.y - item.control.y, item.end.x - item.control.x)
                 val wing1 = Offset(
                     x = item.end.x - arrowLen * cos(angle - arrowSpread),
@@ -418,10 +664,58 @@ fun CanvasViewport(
             }
         }
 
-        // Layer 2: Interactive Node Cards
-        for (node in visibleNodes) {
+        // Layer 1.5: Visual Group Labels (BOUNDARY pill, SUMMARY note, CALLOUT speech bubble)
+        for (gb in groupBoxes) {
+            val gColor = NodePalette.parseColor(gb.group.colorHex, Color(0xFF6366F1))
+            val gType = NodeGroupType.fromKey(gb.group.type)
+            val labelText = gb.group.label.trim()
+            if (labelText.isEmpty() && gType != NodeGroupType.CALLOUT) continue
+
+            val posX: Float
+            val posY: Float
+            when (gType) {
+                NodeGroupType.BOUNDARY -> {
+                    posX = gb.left + 8f
+                    posY = gb.top - 12f
+                }
+                NodeGroupType.SUMMARY -> {
+                    posX = gb.right + 28f * scale
+                    posY = (gb.top + gb.bottom) / 2f - 12f
+                }
+                NodeGroupType.CALLOUT -> {
+                    posX = (gb.left + gb.right) / 2f - 54f
+                    posY = gb.top - 42f * scale
+                }
+            }
+
+            androidx.compose.runtime.key("group_label_${gb.group.id}") {
+                Surface(
+                    shape = if (gType == NodeGroupType.CALLOUT) RoundedCornerShape(14.dp) else CircleShape,
+                    color = gColor.copy(alpha = 0.92f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .zIndex(4f)
+                        .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) },
+                ) {
+                    Text(
+                        text = labelText.ifBlank { gType.label },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = Color.White,
+                        maxLines = 2,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+
+        // Layer 2: Interactive Node Cards (viewport-culled for 60 FPS)
+        for (node in culledVisibleNodes) {
             val worldPos = animatedWorldPosition(node)
             val isMatch = node.id in searchMatchIds
+            val isDimmedPres = presentationFocusIds != null && node.id !in presentationFocusIds
 
             androidx.compose.runtime.key(node.id) {
                 MindMapNodeCard(
@@ -435,8 +729,13 @@ fun CanvasViewport(
                     isLinkSource = node.id == linkSourceNodeId,
                     isSearchHighlighted = node.id == highlightedNodeId || (searchActive && isMatch && highlightedNodeId == null),
                     isDimmedBySearch = searchActive && !isMatch,
+                    isDimmedByPresentation = isDimmedPres,
                     hasCrossLink = node.id in linkedNodeIds,
                     progress = progressByNodeId[node.id] ?: NodeProgress(0, 0, 0, 0),
+                    autoNumber = if (autoNumbering) autoNumbers[node.id] else null,
+                    sumSummary = if (showSumRollup) sumRollups[node.id] else null,
+                    handDrawnStyle = handDrawnStyle,
+                    isLayoutLocked = isLayoutLocked,
                     hiddenDescendantCount = hiddenCounts[node.id] ?: 0,
                     imageStorage = imageStorage,
                     onMeasuredSizeDp = { sizeDp -> onNodeMeasured(node.id, sizeDp) },
@@ -448,6 +747,7 @@ fun CanvasViewport(
                     onDragCancel = { onNodeDragCancel() },
                     onExpandBadgeClick = { onExpandNode(node.id) },
                     onImageClick = onImageClick,
+                    onInterMapLinkTap = onInterMapLinkTap,
                 )
             }
         }
@@ -502,4 +802,29 @@ fun CanvasViewport(
             }
         }
     }
+}
+
+private fun buildSketchyBranchPath(
+    start: Offset,
+    cp1: Offset,
+    cp2: Offset,
+    end: Offset,
+    seed: Long,
+    wobblePx: Float,
+): Path {
+    val path = Path()
+    val s = (seed * 17L).toFloat()
+    val steps = 8
+    path.moveTo(start.x, start.y)
+    for (i in 1..steps) {
+        val t = i.toFloat() / steps.toFloat()
+        val u = 1f - t
+        val bx = u * u * u * start.x + 3 * u * u * t * cp1.x + 3 * u * t * t * cp2.x + t * t * t * end.x
+        val by = u * u * u * start.y + 3 * u * u * t * cp1.y + 3 * u * t * t * cp2.y + t * t * t * end.y
+        val env = sin(t * Math.PI).toFloat()
+        val jitterX = sin(s + i * 2.13f) * wobblePx * env
+        val jitterY = cos(s + i * 1.71f) * wobblePx * env
+        path.lineTo(bx + jitterX, by + jitterY)
+    }
+    return path
 }
