@@ -1,0 +1,1278 @@
+package com.example.ui.canvas
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.local.NodeEntity
+import com.example.data.local.NodeLinkEntity
+import com.example.data.local.NodeShape
+import com.example.data.media.ImageAttachmentStorage
+import com.example.domain.content.NodeProgress
+import com.example.domain.layout.MapLayoutType
+import com.example.domain.layout.NodeGeometry
+import com.example.domain.layout.WorldSizeDp
+import com.example.ui.dashboard.MapTitleDialog
+import com.example.ui.importexport.ExportMapBottomSheet
+import com.example.ui.theme.MindFlowTheme
+import com.example.ui.viewmodel.CanvasEvent
+import com.example.ui.viewmodel.CanvasViewModel
+import com.example.ui.viewmodel.MapSearchFilter
+import com.example.ui.viewmodel.MapViewMode
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+private const val MIN_ZOOM = 0.3f
+private const val MAX_ZOOM = 2.5f
+
+@Composable
+fun CanvasScreen(
+    viewModel: CanvasViewModel,
+    imageStorage: ImageAttachmentStorage,
+    onBack: () -> Unit,
+    onOpenAiImport: (selectedNodeId: Long?, selectedNodeText: String?) -> Unit,
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val density = LocalDensity.current.density
+    val extras = MindFlowTheme.extras
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var panOffsetPx by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var hasPerformedInitialFit by remember { mutableStateOf(false) }
+
+    val measuredSizes = remember { mutableStateMapOf<Long, WorldSizeDp>() }
+
+    var showRenameMapDialog by remember { mutableStateOf(false) }
+    var showLayoutPicker by remember { mutableStateOf(false) }
+    var nodeToEditText by remember { mutableStateOf<NodeEntity?>(null) }
+    var detailsTargetNodeId by remember { mutableStateOf<Long?>(null) }
+    var editingLink by remember { mutableStateOf<NodeLinkEntity?>(null) }
+    var fullscreenImagePath by remember { mutableStateOf<String?>(null) }
+    var showColorSheet by remember { mutableStateOf(false) }
+    var showShapeSheet by remember { mutableStateOf(false) }
+    var showDeleteNodeDialog by remember { mutableStateOf(false) }
+    var showBatchDeleteDialog by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
+    var outlineDeleteTarget by remember { mutableStateOf<NodeEntity?>(null) }
+
+    BackHandler(enabled = uiState.isLinkMode || uiState.isMultiSelectMode || uiState.isSearchOpen) {
+        when {
+            uiState.isLinkMode -> viewModel.cancelLinkMode()
+            uiState.isMultiSelectMode -> viewModel.clearSelection()
+            uiState.isSearchOpen -> viewModel.closeSearch()
+        }
+    }
+
+    fun animateTransformTo(targetPan: Offset, targetScale: Float) {
+        val clampedScale = targetScale.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        val startPan = panOffsetPx
+        val startScale = scale
+        scope.launch {
+            val progress = Animatable(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f),
+            ) {
+                val t = value
+                panOffsetPx = Offset(
+                    x = startPan.x + (targetPan.x - startPan.x) * t,
+                    y = startPan.y + (targetPan.y - startPan.y) * t,
+                )
+                scale = startScale + (clampedScale - startScale) * t
+            }
+        }
+    }
+
+    fun fitVisibleMap(nodesToFit: List<NodeEntity> = uiState.visibleNodes, animated: Boolean = true) {
+        if (viewportSize.width == 0 || viewportSize.height == 0 || nodesToFit.isEmpty()) return
+        val bounds = NodeGeometry.computeBounds(
+            nodes = nodesToFit,
+            measuredSizesDp = measuredSizes.toMap(),
+            extraPaddingDp = 42f,
+        ) ?: return
+
+        val topReservePx = (if (uiState.isSearchOpen) 232f else 132f) * density
+        val bottomReservePx = if (uiState.selectedNodeIds.isNotEmpty()) 128f * density else 64f * density
+        val availW = (viewportSize.width * 0.90f).coerceAtLeast(100f)
+        val availH = (viewportSize.height - topReservePx - bottomReservePx).coerceAtLeast(100f)
+
+        val worldWpx = bounds.width * density
+        val worldHpx = bounds.height * density
+        val fitScale = if (nodesToFit.size == 1) 1.0f
+        else min(availW / worldWpx, availH / worldHpx).coerceIn(MIN_ZOOM, 1.15f)
+
+        val visualCenterOffsetY = (topReservePx - bottomReservePx) / 2f
+        val targetPan = Offset(
+            x = -bounds.centerX * density * fitScale,
+            y = -bounds.centerY * density * fitScale + visualCenterOffsetY,
+        )
+
+        if (animated) animateTransformTo(targetPan, fitScale)
+        else {
+            panOffsetPx = targetPan
+            scale = fitScale
+        }
+    }
+
+    fun resetToRoot() {
+        val root = uiState.allNodes.firstOrNull { it.isMainRoot } ?: uiState.visibleNodes.firstOrNull()
+        if (root == null) {
+            animateTransformTo(Offset.Zero, 1f)
+            return
+        }
+        animateTransformTo(
+            targetPan = Offset(-root.posX * density, -root.posY * density),
+            targetScale = 1f,
+        )
+    }
+
+    LaunchedEffect(viewportSize, uiState.visibleNodes.isNotEmpty()) {
+        if (!hasPerformedInitialFit && viewportSize.width > 0 && uiState.visibleNodes.isNotEmpty()) {
+            fitVisibleMap(uiState.visibleNodes, animated = false)
+            hasPerformedInitialFit = true
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { event ->
+            when (event) {
+                CanvasEvent.FitToScreen -> {
+                    delay(120)
+                    fitVisibleMap(uiState.visibleNodes, animated = true)
+                }
+                is CanvasEvent.ShowSnackbar -> {
+                    snackbarHostState.showSnackbar(event.message)
+                }
+                is CanvasEvent.CenterOnNode -> {
+                    val target = uiState.allNodes.firstOrNull { it.id == event.nodeId } ?: return@collect
+                    val targetZoom = max(scale, event.minZoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                    animateTransformTo(
+                        targetPan = Offset(-target.posX * density * targetZoom, -target.posY * density * targetZoom),
+                        targetScale = targetZoom,
+                    )
+                }
+            }
+        }
+    }
+
+    val searchActive = uiState.isSearchOpen &&
+        (uiState.searchQuery.isNotBlank() || uiState.searchFilter != MapSearchFilter.ALL)
+    val searchMatchSet = remember(uiState.searchMatchNodeIds) { uiState.searchMatchNodeIds.toSet() }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = uiState.viewMode,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "canvas_outline_switch",
+            modifier = Modifier.fillMaxSize(),
+        ) { mode ->
+            when (mode) {
+                MapViewMode.CANVAS -> {
+                    CanvasViewport(
+                        layoutType = uiState.layoutType,
+                        visibleNodes = uiState.visibleNodes,
+                        links = uiState.links,
+                        linkedNodeIds = uiState.linkedNodeIds,
+                        progressByNodeId = uiState.progressByNodeId,
+                        hiddenCounts = uiState.hiddenCounts,
+                        selectedNodeIds = uiState.selectedNodeIds,
+                        isMultiSelectMode = uiState.isMultiSelectMode,
+                        linkSourceNodeId = uiState.linkSourceNodeId,
+                        searchActive = searchActive,
+                        searchMatchIds = searchMatchSet,
+                        highlightedNodeId = uiState.highlightedNodeId,
+                        dragOffsetsDp = uiState.dragOffsetsDp,
+                        measuredSizesDp = measuredSizes,
+                        panOffsetPx = panOffsetPx,
+                        scale = scale,
+                        viewportSize = viewportSize,
+                        showDotGrid = uiState.showDotGrid,
+                        imageStorage = imageStorage,
+                        onViewportSizeChanged = { viewportSize = it },
+                        onPanZoom = { panDelta, zoomFactor, centroid ->
+                            val oldScale = scale
+                            val newScale = (oldScale * zoomFactor).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                            val effectiveZoom = newScale / oldScale
+                            val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+                            val focalFromCenter = centroid - center
+                            panOffsetPx = if (centroid != Offset.Unspecified && zoomFactor != 1f) {
+                                (panOffsetPx - focalFromCenter) * effectiveZoom + focalFromCenter + panDelta
+                            } else {
+                                panOffsetPx + panDelta
+                            }
+                            scale = newScale
+                        },
+                        onTapEmptyCanvas = { viewModel.selectNode(null) },
+                        onDoubleTapEmptyCanvas = { resetToRoot() },
+                        onNodeMeasured = { nodeId, sizeDp ->
+                            measuredSizes[nodeId] = sizeDp
+                            viewModel.updateMeasuredSize(nodeId, sizeDp)
+                        },
+                        onNodeTap = { nodeId -> viewModel.selectNode(nodeId) },
+                        onNodeDoubleTap = { nodeId ->
+                            if (!uiState.isMultiSelectMode && !uiState.isLinkMode) {
+                                viewModel.selectNode(nodeId)
+                                nodeToEditText = uiState.allNodes.firstOrNull { it.id == nodeId }
+                            }
+                        },
+                        onNodeLongPress = { nodeId ->
+                            if (!uiState.isLinkMode) {
+                                viewModel.enterMultiSelectWith(nodeId)
+                            }
+                        },
+                        onNodeDragBy = { nodeId, dx, dy -> viewModel.onNodeDragBy(nodeId, dx, dy) },
+                        onNodeDragEnd = { nodeId -> viewModel.onNodeDragEnd(nodeId) },
+                        onNodeDragCancel = { viewModel.onNodeDragCancel() },
+                        onExpandNode = { nodeId -> viewModel.toggleCollapse(nodeId) },
+                        onLinkClick = { link -> editingLink = link },
+                        onImageClick = { path -> fullscreenImagePath = path },
+                    )
+                }
+
+                MapViewMode.OUTLINE -> {
+                    OutlineView(
+                        rows = uiState.outlineRows,
+                        selectedNodeId = uiState.selectedNodeId,
+                        searchActive = searchActive,
+                        searchMatchIds = searchMatchSet,
+                        highlightedNodeId = uiState.highlightedNodeId,
+                        topContentPaddingDp = if (uiState.isSearchOpen) 236f else 132f,
+                        onSelectNode = { viewModel.selectNode(it) },
+                        onToggleCollapse = { viewModel.toggleCollapse(it) },
+                        onSaveNodeText = { id, text -> viewModel.updateNodeText(id, text) },
+                        onOpenDetails = { id -> detailsTargetNodeId = id },
+                        onAddChild = { viewModel.addChildToNode(it, fromOutline = true) },
+                        onIndent = { viewModel.indentNode(it) },
+                        onOutdent = { viewModel.outdentNode(it) },
+                        onMoveUp = { viewModel.moveNodeSibling(it, moveUp = true) },
+                        onMoveDown = { viewModel.moveNodeSibling(it, moveUp = false) },
+                        onDeleteRequest = { row ->
+                            if (!row.node.isMainRoot) {
+                                outlineDeleteTarget = row.node
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        if (uiState.isLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (uiState.map == null) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(R.string.canvas_not_found),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        // Top Control Stack
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            when {
+                uiState.isLinkMode -> {
+                    LinkModeBanner(onCancel = viewModel::cancelLinkMode)
+                }
+
+                uiState.isMultiSelectMode -> {
+                    MultiSelectTopBar(
+                        selectedCount = uiState.selectedNodeIds.size,
+                        onClose = viewModel::clearSelection,
+                        onSelectAll = viewModel::selectAllVisible,
+                        onClear = viewModel::clearSelection,
+                    )
+                }
+
+                else -> {
+                    CanvasPrimaryTopBar(
+                        title = uiState.map?.title.orEmpty(),
+                        viewMode = uiState.viewMode,
+                        isSearchOpen = uiState.isSearchOpen,
+                        onBack = onBack,
+                        onTitleClick = { showRenameMapDialog = true },
+                        onToggleSearch = viewModel::toggleSearch,
+                        onSelectViewMode = viewModel::setViewMode,
+                    )
+                    CanvasUtilityBar(
+                        layoutType = uiState.layoutType,
+                        viewMode = uiState.viewMode,
+                        canUndo = uiState.canUndo,
+                        canRedo = uiState.canRedo,
+                        zoomPercent = (scale * 100f).roundToInt(),
+                        onUndo = viewModel::undo,
+                        onRedo = viewModel::redo,
+                        onAddFloatingNode = {
+                            val spawnX = (-panOffsetPx.x / (density * scale)) + 40f
+                            val spawnY = (-panOffsetPx.y / (density * scale)) + 40f
+                            viewModel.addFloatingNode(spawnX, spawnY)
+                        },
+                        onEnterMultiSelect = { viewModel.enterMultiSelectWith(null) },
+                        onOpenLayoutPicker = { showLayoutPicker = true },
+                        onResetZoom = { fitVisibleMap(uiState.visibleNodes, animated = true) },
+                        onOpenAiImport = {
+                            val sel = uiState.selectedNode
+                            onOpenAiImport(sel?.id, sel?.text)
+                        },
+                        onExportJson = { showExportSheet = true },
+                    )
+                    AnimatedVisibility(visible = uiState.isSearchOpen) {
+                        InMapSearchBar(
+                            query = uiState.searchQuery,
+                            selectedFilter = uiState.searchFilter,
+                            matchCount = uiState.searchMatchNodeIds.size,
+                            activeMatchIndex = uiState.activeSearchMatchIndex,
+                            onQueryChanged = viewModel::onSearchQueryChanged,
+                            onFilterSelected = viewModel::onSearchFilterSelected,
+                            onPrevMatch = viewModel::jumpToPreviousSearchMatch,
+                            onNextMatch = viewModel::jumpToNextSearchMatch,
+                            onClose = viewModel::closeSearch,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Gesture hint when idle
+        AnimatedVisibility(
+            visible = uiState.viewMode == MapViewMode.CANVAS &&
+                uiState.selectedNodeIds.isEmpty() &&
+                !uiState.isLinkMode &&
+                uiState.visibleNodes.isNotEmpty(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, bottom = 24.dp, end = 84.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = extras.toolbarSurface.copy(alpha = 0.80f),
+                border = BorderStroke(1.dp, extras.subtleBorder.copy(alpha = 0.7f)),
+            ) {
+                Text(
+                    text = stringResource(R.string.canvas_hint_bar),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+
+        // Fit-to-Screen FAB
+        val hasBottomBar = uiState.viewMode == MapViewMode.CANVAS &&
+            !uiState.isLinkMode &&
+            uiState.selectedNodeIds.isNotEmpty()
+        val fitButtonBottomPadding by animateDpAsState(
+            targetValue = if (hasBottomBar) 94.dp else 16.dp,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "fit_fab_offset",
+        )
+        AnimatedVisibility(
+            visible = uiState.viewMode == MapViewMode.CANVAS,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = fitButtonBottomPadding),
+        ) {
+            SmallFloatingActionButton(
+                onClick = { fitVisibleMap(uiState.visibleNodes, animated = true) },
+                shape = CircleShape,
+                containerColor = extras.toolbarSurface.copy(alpha = 0.94f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("fit_screen_fab"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CenterFocusStrong,
+                    contentDescription = stringResource(R.string.action_fit_screen),
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+
+        // Snackbar Host
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (hasBottomBar) 92.dp else 20.dp, start = 16.dp, end = 16.dp),
+        )
+
+        // Single-Select Contextual Bottom Toolbar
+        val selectedSingle = if (
+            uiState.viewMode == MapViewMode.CANVAS &&
+            !uiState.isMultiSelectMode &&
+            !uiState.isLinkMode
+        ) uiState.selectedNode else null
+
+        AnimatedVisibility(
+            visible = selectedSingle != null,
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.82f),
+            ) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            selectedSingle?.let { node ->
+                ContextualToolbar(
+                    isMainRootNode = node.isMainRoot,
+                    isStandaloneNode = node.parentId == null,
+                    hasChildren = node.id in uiState.nodeIdsWithChildren,
+                    isCollapsed = node.isCollapsed,
+                    onAddChild = viewModel::addChildToSelected,
+                    onAddSibling = viewModel::addSiblingToSelected,
+                    onEdit = { nodeToEditText = node },
+                    onDetails = { detailsTargetNodeId = node.id },
+                    onLink = viewModel::startLinkModeFromSelected,
+                    onColor = { showColorSheet = true },
+                    onShape = { showShapeSheet = true },
+                    onToggleCollapse = { viewModel.toggleCollapse(node.id) },
+                    onDelete = { showDeleteNodeDialog = true },
+                )
+            }
+        }
+
+        // Multi-Select Contextual Bottom Bar
+        AnimatedVisibility(
+            visible = uiState.viewMode == MapViewMode.CANVAS && uiState.isMultiSelectMode && !uiState.isLinkMode,
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.82f),
+            ) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            val deletableCount = uiState.selectedNodes.count { !it.isMainRoot }
+            MultiSelectContextualToolbar(
+                selectedCount = uiState.selectedNodeIds.size,
+                canDeleteAny = deletableCount > 0,
+                onColor = { showColorSheet = true },
+                onShape = { showShapeSheet = true },
+                onDelete = { showBatchDeleteDialog = true },
+            )
+        }
+    }
+
+    // Dialogs & Bottom Sheets
+    if (showRenameMapDialog && uiState.map != null) {
+        MapTitleDialog(
+            dialogTitle = stringResource(R.string.dialog_rename_map_title),
+            confirmLabel = stringResource(R.string.action_save),
+            initialTitle = uiState.map!!.title,
+            onDismiss = { showRenameMapDialog = false },
+            onConfirm = { newTitle ->
+                showRenameMapDialog = false
+                viewModel.renameMap(newTitle)
+            },
+        )
+    }
+
+    if (showLayoutPicker) {
+        LayoutPickerBottomSheet(
+            currentLayout = uiState.layoutType,
+            onSelectLayout = { selected -> viewModel.applyLayout(selected) },
+            onDismiss = { showLayoutPicker = false },
+        )
+    }
+
+    nodeToEditText?.let { target ->
+        EditNodeTextDialog(
+            initialText = target.text,
+            onDismiss = { nodeToEditText = null },
+            onConfirm = { newText ->
+                nodeToEditText = null
+                viewModel.updateNodeText(target.id, newText)
+            },
+        )
+    }
+
+    val detailsNode = detailsTargetNodeId?.let { id -> uiState.allNodes.firstOrNull { it.id == id } }
+    if (detailsNode != null) {
+        NodeDetailsBottomSheet(
+            node = detailsNode,
+            checklistItems = uiState.checklistByNodeId[detailsNode.id].orEmpty(),
+            progress = uiState.progressByNodeId[detailsNode.id] ?: NodeProgress(0, 0, 0, 0),
+            imageStorage = imageStorage,
+            onSaveDetails = { emoji, note, url, tags, imgPath ->
+                viewModel.updateNodeRichDetails(
+                    nodeId = detailsNode.id,
+                    iconEmoji = emoji,
+                    note = note,
+                    url = url,
+                    tags = tags,
+                    imagePath = imgPath,
+                )
+            },
+            onAddChecklistItem = { text -> viewModel.addChecklistItem(detailsNode.id, text) },
+            onToggleChecklistItem = { itemId, isDone -> viewModel.toggleChecklistItem(itemId, isDone) },
+            onUpdateChecklistItemText = { itemId, text -> viewModel.updateChecklistItemText(itemId, text) },
+            onMoveChecklistItem = { itemId, up -> viewModel.moveChecklistItem(detailsNode.id, itemId, up) },
+            onDeleteChecklistItem = { itemId -> viewModel.deleteChecklistItem(itemId) },
+            onOpenFullscreenImage = { path -> fullscreenImagePath = path },
+            onDismiss = { detailsTargetNodeId = null },
+        )
+    }
+
+    editingLink?.let { link ->
+        EditLinkBottomSheet(
+            link = link,
+            onSave = { updated -> viewModel.updateLink(updated) },
+            onDelete = { viewModel.deleteLink(link.id) },
+            onDismiss = { editingLink = null },
+        )
+    }
+
+    fullscreenImagePath?.let { path ->
+        FullScreenImageDialog(
+            imagePath = path,
+            imageStorage = imageStorage,
+            onDismiss = { fullscreenImagePath = null },
+        )
+    }
+
+    val sampleForSheet = uiState.selectedNodes.firstOrNull()
+    if (showColorSheet && sampleForSheet != null) {
+        val labelPreview = if (uiState.isMultiSelectMode && uiState.selectedNodeIds.size > 1) {
+            "${uiState.selectedNodeIds.size} nodes"
+        } else {
+            sampleForSheet.text
+        }
+        ColorPickerBottomSheet(
+            currentColorHex = sampleForSheet.colorHex,
+            previewText = labelPreview,
+            onSelectColor = viewModel::updateSelectedColor,
+            onDismiss = { showColorSheet = false },
+        )
+    }
+
+    if (showShapeSheet && sampleForSheet != null) {
+        ShapePickerBottomSheet(
+            currentShape = NodeShape.fromKey(sampleForSheet.shape),
+            accentColorHex = sampleForSheet.colorHex,
+            onSelectShape = viewModel::updateSelectedShape,
+            onDismiss = { showShapeSheet = false },
+        )
+    }
+
+    val currentSingle = uiState.selectedNode
+    if (showDeleteNodeDialog && currentSingle != null && !currentSingle.isMainRoot) {
+        DeleteNodeConfirmDialog(
+            nodeText = currentSingle.text,
+            descendantCount = uiState.subtreeDescendantCount(currentSingle.id),
+            onDismiss = { showDeleteNodeDialog = false },
+            onConfirm = {
+                showDeleteNodeDialog = false
+                viewModel.deleteNode(currentSingle.id, fromOutline = false)
+            },
+        )
+    }
+
+    outlineDeleteTarget?.let { target ->
+        DeleteNodeConfirmDialog(
+            nodeText = target.text,
+            descendantCount = uiState.subtreeDescendantCount(target.id),
+            onDismiss = { outlineDeleteTarget = null },
+            onConfirm = {
+                outlineDeleteTarget = null
+                viewModel.deleteNode(target.id, fromOutline = true)
+            },
+        )
+    }
+
+    if (showBatchDeleteDialog && uiState.selectedNodeIds.isNotEmpty()) {
+        BatchDeleteConfirmDialog(
+            deleteCount = uiState.batchDeleteTargetCount(),
+            rootIncluded = uiState.selectedContainsMainRoot,
+            onDismiss = { showBatchDeleteDialog = false },
+            onConfirm = {
+                showBatchDeleteDialog = false
+                viewModel.deleteSelectedNodes()
+            },
+        )
+    }
+
+    if (showExportSheet && uiState.map != null) {
+        ExportMapBottomSheet(
+            map = uiState.map!!,
+            allNodes = uiState.allNodes,
+            links = uiState.links,
+            progressByNodeId = uiState.progressByNodeId,
+            checklistCount = uiState.allChecklistItems.size,
+            includeDotGrid = uiState.showDotGrid,
+            loadExportJson = { viewModel.buildExportJson() },
+            loadExportMarkdown = { viewModel.buildExportMarkdown() },
+            onFeedback = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            },
+            onDismiss = { showExportSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun CanvasPrimaryTopBar(
+    title: String,
+    viewMode: MapViewMode,
+    isSearchOpen: Boolean,
+    onBack: () -> Unit,
+    onTitleClick: () -> Unit,
+    onToggleSearch: () -> Unit,
+    onSelectViewMode: (MapViewMode) -> Unit,
+) {
+    val extras = MindFlowTheme.extras
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = extras.toolbarSurface.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, extras.subtleBorder),
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("canvas_back_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onTitleClick)
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                    .testTag("canvas_title_button"),
+            ) {
+                Text(
+                    text = title.ifBlank { stringResource(R.string.app_name) },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+
+            IconButton(
+                onClick = onToggleSearch,
+                modifier = Modifier.testTag("in_map_search_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = stringResource(R.string.action_in_map_search),
+                    tint = if (isSearchOpen) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+
+            // Segmented Canvas ↔ Outline Toggle
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.padding(end = 4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(2.dp),
+                ) {
+                    val canvasActive = viewMode == MapViewMode.CANVAS
+                    val outlineActive = viewMode == MapViewMode.OUTLINE
+
+                    IconButton(
+                        onClick = { onSelectViewMode(MapViewMode.CANVAS) },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(
+                                if (canvasActive) MaterialTheme.colorScheme.primary else Color.Transparent
+                            )
+                            .testTag("view_toggle_canvas"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Hub,
+                            contentDescription = stringResource(R.string.action_view_canvas),
+                            tint = if (canvasActive) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { onSelectViewMode(MapViewMode.OUTLINE) },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(
+                                if (outlineActive) MaterialTheme.colorScheme.primary else Color.Transparent
+                            )
+                            .testTag("view_toggle_outline"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            contentDescription = stringResource(R.string.action_view_outline),
+                            tint = if (outlineActive) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CanvasUtilityBar(
+    layoutType: MapLayoutType,
+    viewMode: MapViewMode,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    zoomPercent: Int,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onAddFloatingNode: () -> Unit,
+    onEnterMultiSelect: () -> Unit,
+    onOpenLayoutPicker: () -> Unit,
+    onResetZoom: () -> Unit,
+    onOpenAiImport: () -> Unit,
+    onExportJson: () -> Unit,
+) {
+    val extras = MindFlowTheme.extras
+    val zoomDesc = stringResource(R.string.cd_reset_zoom, zoomPercent)
+    var overflowExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = extras.toolbarSurface.copy(alpha = 0.90f),
+            border = BorderStroke(1.dp, extras.subtleBorder),
+            shadowElevation = 4.dp,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onUndo,
+                    enabled = canUndo,
+                    modifier = Modifier
+                        .alpha(if (canUndo) 1f else 0.35f)
+                        .testTag("undo_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = stringResource(R.string.action_undo),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onRedo,
+                    enabled = canRedo,
+                    modifier = Modifier
+                        .alpha(if (canRedo) 1f else 0.35f)
+                        .testTag("redo_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = stringResource(R.string.action_redo),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                if (viewMode == MapViewMode.CANVAS) {
+                    IconButton(
+                        onClick = onAddFloatingNode,
+                        modifier = Modifier.testTag("add_floating_node_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.NoteAdd,
+                            contentDescription = stringResource(R.string.action_add_floating),
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onEnterMultiSelect,
+                        modifier = Modifier.testTag("multi_select_toggle_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = stringResource(R.string.action_multi_select),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = extras.toolbarSurface.copy(alpha = 0.90f),
+            border = BorderStroke(1.dp, extras.subtleBorder),
+            shadowElevation = 4.dp,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenLayoutPicker)
+                        .padding(horizontal = 10.dp)
+                        .testTag("layout_picker_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AccountTree,
+                        contentDescription = stringResource(R.string.action_layout),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = layoutType.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+
+                if (viewMode == MapViewMode.CANVAS) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(22.dp)
+                            .background(extras.subtleBorder),
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onResetZoom)
+                            .padding(horizontal = 10.dp)
+                            .semantics { contentDescription = zoomDesc }
+                            .testTag("zoom_indicator_button"),
+                    ) {
+                        Text(
+                            text = "$zoomPercent%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(extras.subtleBorder),
+                )
+
+                Box {
+                    IconButton(
+                        onClick = { overflowExpanded = true },
+                        modifier = Modifier.testTag("canvas_overflow_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(R.string.cd_canvas_more),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = overflowExpanded,
+                        onDismissRequest = { overflowExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_import_expand)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null)
+                            },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenAiImport()
+                            },
+                            modifier = Modifier.testTag("canvas_menu_ai_import"),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_export)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.DataObject, contentDescription = null)
+                            },
+                            onClick = {
+                                overflowExpanded = false
+                                onExportJson()
+                            },
+                            modifier = Modifier.testTag("canvas_menu_export_json"),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InMapSearchBar(
+    query: String,
+    selectedFilter: MapSearchFilter,
+    matchCount: Int,
+    activeMatchIndex: Int,
+    onQueryChanged: (String) -> Unit,
+    onFilterSelected: (MapSearchFilter) -> Unit,
+    onPrevMatch: () -> Unit,
+    onNextMatch: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val extras = MindFlowTheme.extras
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = extras.toolbarSurface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, extras.subtleBorder),
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("in_map_search_bar"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChanged,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.search_in_map_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("in_map_search_input"),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (matchCount > 0) "${activeMatchIndex + 1}/$matchCount" else "0/0",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                IconButton(
+                    onClick = onPrevMatch,
+                    enabled = matchCount > 0,
+                    modifier = Modifier.testTag("search_prev_match"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = stringResource(R.string.action_prev_match),
+                    )
+                }
+                IconButton(
+                    onClick = onNextMatch,
+                    enabled = matchCount > 0,
+                    modifier = Modifier.testTag("search_next_match"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = stringResource(R.string.action_next_match),
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("search_close_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.action_clear_search),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MapSearchFilter.entries.forEach { filter ->
+                    FilterChip(
+                        selected = filter == selectedFilter,
+                        onClick = { onFilterSelected(filter) },
+                        label = {
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        modifier = Modifier.testTag("search_filter_${filter.name.lowercase()}"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkModeBanner(onCancel: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("link_mode_banner"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Link,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = stringResource(R.string.banner_link_mode),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier.testTag("cancel_link_mode_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.action_cancel),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiSelectTopBar(
+    selectedCount: Int,
+    onClose: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val extras = MindFlowTheme.extras
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = extras.toolbarSurface.copy(alpha = 0.96f),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("multiselect_top_bar"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.testTag("multiselect_close_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.action_clear_selection),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Text(
+                    text = stringResource(R.string.multi_select_count, selectedCount),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            TextButton(
+                onClick = onSelectAll,
+                modifier = Modifier.testTag("multiselect_select_all_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SelectAll,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(stringResource(R.string.action_select_all))
+            }
+
+            TextButton(
+                onClick = onClear,
+                modifier = Modifier.testTag("multiselect_clear_button"),
+            ) {
+                Text(stringResource(R.string.action_clear_selection))
+            }
+        }
+    }
+}

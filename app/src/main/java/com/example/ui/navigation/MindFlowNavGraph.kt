@@ -1,0 +1,189 @@
+package com.example.ui.navigation
+
+import android.net.Uri
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.data.media.ImageAttachmentStorage
+import com.example.data.repository.MindFlowRepository
+import com.example.data.security.AppLockManager
+import com.example.domain.backup.MindFlowBackupManager
+import com.example.ui.canvas.CanvasScreen
+import com.example.ui.dashboard.DashboardScreen
+import com.example.ui.importexport.AiImportHubScreen
+import com.example.ui.viewmodel.AiImportHubViewModel
+import com.example.ui.viewmodel.AiImportHubViewModelFactory
+import com.example.ui.viewmodel.CanvasViewModel
+import com.example.ui.viewmodel.CanvasViewModelFactory
+import com.example.ui.viewmodel.DashboardViewModel
+import com.example.ui.viewmodel.DashboardViewModelFactory
+
+object MindFlowRoutes {
+    const val DASHBOARD = "dashboard"
+    const val CANVAS = "canvas/{mapId}"
+    const val ARG_MAP_ID = "mapId"
+    const val ARG_NODE_ID = "nodeId"
+    const val ARG_NODE_TEXT = "nodeText"
+    const val AI_IMPORT = "ai_import?$ARG_MAP_ID={$ARG_MAP_ID}&$ARG_NODE_ID={$ARG_NODE_ID}&$ARG_NODE_TEXT={$ARG_NODE_TEXT}"
+
+    fun canvasRoute(mapId: Long): String = "canvas/$mapId"
+
+    fun aiImportRoute(
+        sourceMapId: Long? = null,
+        selectedNodeId: Long? = null,
+        selectedNodeText: String? = null,
+    ): String {
+        val mId = sourceMapId ?: -1L
+        val nId = selectedNodeId ?: -1L
+        val encodedText = Uri.encode(selectedNodeText.orEmpty())
+        return "ai_import?$ARG_MAP_ID=$mId&$ARG_NODE_ID=$nId&$ARG_NODE_TEXT=$encodedText"
+    }
+}
+
+@Composable
+fun MindFlowNavGraph(
+    repository: MindFlowRepository,
+    imageStorage: ImageAttachmentStorage,
+    backupManager: MindFlowBackupManager,
+    appLockManager: AppLockManager,
+) {
+    val navController = rememberNavController()
+
+    NavHost(
+        navController = navController,
+        startDestination = MindFlowRoutes.DASHBOARD,
+    ) {
+        composable(route = MindFlowRoutes.DASHBOARD) {
+            val dashboardViewModel: DashboardViewModel = viewModel(
+                factory = DashboardViewModelFactory(repository),
+            )
+            DashboardScreen(
+                viewModel = dashboardViewModel,
+                repository = repository,
+                imageStorage = imageStorage,
+                backupManager = backupManager,
+                appLockManager = appLockManager,
+                onOpenMap = { mapId ->
+                    navController.navigate(MindFlowRoutes.canvasRoute(mapId)) {
+                        launchSingleTop = true
+                    }
+                },
+                onOpenAiImport = {
+                    navController.navigate(MindFlowRoutes.aiImportRoute()) {
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(
+            route = MindFlowRoutes.CANVAS,
+            arguments = listOf(
+                navArgument(MindFlowRoutes.ARG_MAP_ID) {
+                    type = NavType.LongType
+                }
+            ),
+        ) { backStackEntry ->
+            val mapId = backStackEntry.arguments?.getLong(MindFlowRoutes.ARG_MAP_ID) ?: return@composable
+            val canvasViewModel: CanvasViewModel = viewModel(
+                key = "canvas_$mapId",
+                factory = CanvasViewModelFactory(mapId, repository),
+            )
+            CanvasScreen(
+                viewModel = canvasViewModel,
+                imageStorage = imageStorage,
+                onBack = { navController.popBackStack() },
+                onOpenAiImport = { selectedNodeId, selectedNodeText ->
+                    navController.navigate(
+                        MindFlowRoutes.aiImportRoute(
+                            sourceMapId = mapId,
+                            selectedNodeId = selectedNodeId,
+                            selectedNodeText = selectedNodeText,
+                        )
+                    ) {
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(
+            route = MindFlowRoutes.AI_IMPORT,
+            arguments = listOf(
+                navArgument(MindFlowRoutes.ARG_MAP_ID) {
+                    type = NavType.LongType
+                    defaultValue = -1L
+                },
+                navArgument(MindFlowRoutes.ARG_NODE_ID) {
+                    type = NavType.LongType
+                    defaultValue = -1L
+                },
+                navArgument(MindFlowRoutes.ARG_NODE_TEXT) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+            ),
+        ) { backStackEntry ->
+            val rawMapId = backStackEntry.arguments?.getLong(MindFlowRoutes.ARG_MAP_ID) ?: -1L
+            val rawNodeId = backStackEntry.arguments?.getLong(MindFlowRoutes.ARG_NODE_ID) ?: -1L
+            val rawNodeText = backStackEntry.arguments?.getString(MindFlowRoutes.ARG_NODE_TEXT)
+                ?.let { Uri.decode(it) }
+                ?.takeIf { it.isNotBlank() }
+
+            val sourceMapId = rawMapId.takeIf { it > 0L }
+            val selectedNodeId = rawNodeId.takeIf { it > 0L }
+
+            val aiViewModel: AiImportHubViewModel = viewModel(
+                factory = AiImportHubViewModelFactory(
+                    repository = repository,
+                    sourceMapId = sourceMapId,
+                    selectedNodeId = selectedNodeId,
+                    selectedNodeText = rawNodeText,
+                ),
+            )
+
+            // Share the originating CanvasViewModel so attaching a sub-branch integrates cleanly
+            // with the exact same 30-step Undo/Redo manager in one tap!
+            val sourceCanvasEntry = remember(backStackEntry, sourceMapId) {
+                if (sourceMapId != null) {
+                    navController.previousBackStackEntry?.takeIf {
+                        it.destination.route == MindFlowRoutes.CANVAS &&
+                            it.arguments?.getLong(MindFlowRoutes.ARG_MAP_ID) == sourceMapId
+                    }
+                } else {
+                    null
+                }
+            }
+            val sourceCanvasViewModel: CanvasViewModel? = if (sourceCanvasEntry != null && sourceMapId != null) {
+                viewModel(
+                    viewModelStoreOwner = sourceCanvasEntry,
+                    key = "canvas_$sourceMapId",
+                    factory = CanvasViewModelFactory(sourceMapId, repository),
+                )
+            } else {
+                null
+            }
+
+            AiImportHubScreen(
+                viewModel = aiViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenNewMap = { newMapId ->
+                    navController.navigate(MindFlowRoutes.canvasRoute(newMapId)) {
+                        popUpTo(MindFlowRoutes.AI_IMPORT) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
+                onAttachToCanvas = sourceCanvasViewModel?.let { vm ->
+                    { parentNodeId, document ->
+                        vm.attachImportedBranch(parentNodeId, document)
+                    }
+                },
+            )
+        }
+    }
+}

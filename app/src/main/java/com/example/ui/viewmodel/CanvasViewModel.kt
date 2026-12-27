@@ -1,0 +1,1009 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.LinkLineStyle
+import com.example.data.local.MindMapEntity
+import com.example.data.local.NodeChecklistItemEntity
+import com.example.data.local.NodeEntity
+import com.example.data.local.NodeLinkEntity
+import com.example.data.local.NodeShape
+import com.example.data.repository.MindFlowRepository
+import com.example.domain.ai.ParsedMindMapDocument
+import com.example.domain.content.NodeProgress
+import com.example.domain.content.NodeProgressCalculator
+import com.example.domain.content.NodeTagsCodec
+import com.example.domain.layout.MapLayoutType
+import com.example.domain.layout.NodeGeometry
+import com.example.domain.layout.WorldPoint
+import com.example.domain.layout.WorldSizeDp
+import com.example.domain.undo.MapSnapshot
+import com.example.domain.undo.UndoRedoManager
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class MapViewMode {
+    CANVAS,
+    OUTLINE,
+}
+
+enum class MapSearchFilter(val label: String) {
+    ALL("All"),
+    URGENT("Urgent"),
+    PENDING("Pending"),
+    DONE("Done"),
+    HAS_NOTES("Has Notes"),
+    HAS_TASKS("Has Tasks"),
+}
+
+data class OutlineRow(
+    val node: NodeEntity,
+    val depth: Int,
+    val hasChildren: Boolean,
+    val hiddenDescendantCount: Int,
+    val canIndent: Boolean,
+    val canOutdent: Boolean,
+    val canMoveUp: Boolean,
+    val canMoveDown: Boolean,
+    val ancestorColors: List<String>,
+    val progress: NodeProgress,
+    val tags: List<String>,
+)
+
+data class CanvasUiState(
+    val map: MindMapEntity? = null,
+    val layoutType: MapLayoutType = MapLayoutType.TREE_RIGHT,
+    val viewMode: MapViewMode = MapViewMode.CANVAS,
+    val allNodes: List<NodeEntity> = emptyList(),
+    val visibleNodes: List<NodeEntity> = emptyList(),
+    val checklistByNodeId: Map<Long, List<NodeChecklistItemEntity>> = emptyMap(),
+    val allChecklistItems: List<NodeChecklistItemEntity> = emptyList(),
+    val progressByNodeId: Map<Long, NodeProgress> = emptyMap(),
+    val links: List<NodeLinkEntity> = emptyList(),
+    val linkedNodeIds: Set<Long> = emptySet(),
+    val outlineRows: List<OutlineRow> = emptyList(),
+    val hiddenCounts: Map<Long, Int> = emptyMap(),
+    val nodeIdsWithChildren: Set<Long> = emptySet(),
+    val isMultiSelectMode: Boolean = false,
+    val selectedNodeIds: Set<Long> = emptySet(),
+    val linkSourceNodeId: Long? = null,
+    val dragOffsetsDp: Map<Long, WorldPoint> = emptyMap(),
+    val isSearchOpen: Boolean = false,
+    val searchQuery: String = "",
+    val searchFilter: MapSearchFilter = MapSearchFilter.ALL,
+    val searchMatchNodeIds: List<Long> = emptyList(),
+    val activeSearchMatchIndex: Int = -1,
+    val highlightedNodeId: Long? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val showDotGrid: Boolean = true,
+    val isLoading: Boolean = true,
+) {
+    val selectedNodeId: Long?
+        get() = if (!isMultiSelectMode) selectedNodeIds.firstOrNull() else null
+
+    val selectedNode: NodeEntity?
+        get() = selectedNodeId?.let { id -> allNodes.firstOrNull { it.id == id } }
+
+    val selectedNodes: List<NodeEntity>
+        get() = allNodes.filter { it.id in selectedNodeIds }
+
+    val selectedContainsMainRoot: Boolean
+        get() = selectedNodes.any { it.isMainRoot }
+
+    val isLinkMode: Boolean
+        get() = linkSourceNodeId != null
+
+    val activeSearchMatchNodeId: Long?
+        get() = searchMatchNodeIds.getOrNull(activeSearchMatchIndex)
+
+    fun subtreeDescendantCount(nodeId: Long): Int {
+        return (NodeGeometry.computeSubtreeIds(nodeId, allNodes).size - 1).coerceAtLeast(0)
+    }
+
+    fun batchDeleteTargetCount(): Int {
+        val deletable = selectedNodes.filter { !it.isMainRoot }
+        val unique = mutableSetOf<Long>()
+        deletable.forEach { target ->
+            unique.addAll(NodeGeometry.computeSubtreeIds(target.id, allNodes))
+        }
+        return unique.size
+    }
+}
+
+sealed interface CanvasEvent {
+    data object FitToScreen : CanvasEvent
+    data class ShowSnackbar(val message: String) : CanvasEvent
+    data class CenterOnNode(val nodeId: Long, val minZoom: Float = 0.9f) : CanvasEvent
+}
+
+private data class CanvasControlState(
+    val viewMode: MapViewMode = MapViewMode.CANVAS,
+    val isMultiSelectMode: Boolean = false,
+    val selectedNodeIds: Set<Long> = emptySet(),
+    val linkSourceNodeId: Long? = null,
+    val dragOffsetsDp: Map<Long, WorldPoint> = emptyMap(),
+    val isSearchOpen: Boolean = false,
+    val searchQuery: String = "",
+    val searchFilter: MapSearchFilter = MapSearchFilter.ALL,
+    val activeSearchMatchIndex: Int = 0,
+    val highlightedNodeId: Long? = null,
+    val historyVersion: Int = 0,
+)
+
+class CanvasViewModel(
+    private val mapId: Long,
+    private val repository: MindFlowRepository,
+) : ViewModel() {
+
+    private val undoManager = UndoRedoManager(maxHistory = 30)
+    private val _controlState = MutableStateFlow(CanvasControlState())
+    private val _measuredSizesDp = mutableMapOf<Long, WorldSizeDp>()
+
+    private var preDragSnapshot: MapSnapshot? = null
+    private var needsRelayoutOnCanvasReturn: Boolean = false
+
+    private val _events = MutableSharedFlow<CanvasEvent>(extraBufferCapacity = 10)
+    val events: SharedFlow<CanvasEvent> = _events.asSharedFlow()
+
+    val uiState: StateFlow<CanvasUiState> = combine(
+        repository.observeMap(mapId),
+        repository.observeNodes(mapId),
+        repository.observeChecklistItems(mapId),
+        repository.observeLinks(mapId),
+        combine(_controlState, repository.settingsFlow) { control, settings -> control to settings.showDotGrid },
+    ) { map, nodes, checklistItems, links, (control, showDotGrid) ->
+        val layoutType = MapLayoutType.fromKey(map?.layoutType)
+        val visibleIds = NodeGeometry.computeVisibleNodeIds(nodes)
+        val visibleNodes = nodes.filter { it.id in visibleIds }
+        val hiddenCounts = NodeGeometry.computeHiddenDescendantCounts(nodes)
+        val withChildren = nodes.mapNotNull { it.parentId }.toSet()
+        val checklistByNodeId = checklistItems.groupBy { it.nodeId }
+        val progressByNodeId = NodeProgressCalculator.compute(nodes, checklistByNodeId)
+        val linkedIds = buildSet {
+            links.forEach {
+                add(it.fromNodeId)
+                add(it.toNodeId)
+            }
+        }
+
+        val effectiveSelected = control.selectedNodeIds.filterTo(mutableSetOf()) { id ->
+            visibleNodes.any { it.id == id }
+        }
+        val effectiveMulti = control.isMultiSelectMode && effectiveSelected.isNotEmpty()
+        val effectiveLinkSource = control.linkSourceNodeId?.takeIf { id -> nodes.any { it.id == id } }
+
+        val matchIds = if (control.isSearchOpen &&
+            (control.searchQuery.isNotBlank() || control.searchFilter != MapSearchFilter.ALL)
+        ) {
+            computeSearchMatches(
+                nodes = nodes,
+                checklistByNodeId = checklistByNodeId,
+                query = control.searchQuery,
+                filter = control.searchFilter,
+            )
+        } else {
+            emptyList()
+        }
+        val clampedMatchIdx = if (matchIds.isEmpty()) -1
+        else control.activeSearchMatchIndex.coerceIn(0, matchIds.lastIndex)
+
+        val outlineRows = buildOutlineRows(
+            nodes = nodes,
+            withChildren = withChildren,
+            hiddenCounts = hiddenCounts,
+            progressByNodeId = progressByNodeId,
+        )
+
+        CanvasUiState(
+            map = map,
+            layoutType = layoutType,
+            viewMode = control.viewMode,
+            allNodes = nodes,
+            visibleNodes = visibleNodes,
+            checklistByNodeId = checklistByNodeId,
+            allChecklistItems = checklistItems,
+            progressByNodeId = progressByNodeId,
+            links = links,
+            linkedNodeIds = linkedIds,
+            outlineRows = outlineRows,
+            hiddenCounts = hiddenCounts,
+            nodeIdsWithChildren = withChildren,
+            isMultiSelectMode = effectiveMulti,
+            selectedNodeIds = effectiveSelected,
+            linkSourceNodeId = effectiveLinkSource,
+            dragOffsetsDp = control.dragOffsetsDp,
+            isSearchOpen = control.isSearchOpen,
+            searchQuery = control.searchQuery,
+            searchFilter = control.searchFilter,
+            searchMatchNodeIds = matchIds,
+            activeSearchMatchIndex = clampedMatchIdx,
+            highlightedNodeId = control.highlightedNodeId,
+            canUndo = undoManager.canUndo,
+            canRedo = undoManager.canRedo,
+            showDotGrid = showDotGrid,
+            isLoading = false,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = CanvasUiState(isLoading = true),
+    )
+
+    private fun currentSnapshot(): MapSnapshot? {
+        val state = uiState.value
+        val map = state.map ?: return null
+        return MapSnapshot(
+            layoutType = map.layoutType,
+            nodes = state.allNodes,
+            checklistItems = state.allChecklistItems,
+            links = state.links,
+        )
+    }
+
+    private fun recordUndoPoint() {
+        currentSnapshot()?.let { snap ->
+            undoManager.recordBeforeMutation(snap)
+            bumpHistory()
+        }
+    }
+
+    private fun bumpHistory() {
+        _controlState.update { it.copy(historyVersion = it.historyVersion + 1) }
+    }
+
+    fun updateMeasuredSize(nodeId: Long, sizeDp: WorldSizeDp) {
+        if (sizeDp.widthDp > 0f && sizeDp.heightDp > 0f) {
+            _measuredSizesDp[nodeId] = sizeDp
+        }
+    }
+
+    fun setViewMode(mode: MapViewMode) {
+        if (_controlState.value.viewMode == mode) return
+        _controlState.update {
+            it.copy(
+                viewMode = mode,
+                isMultiSelectMode = if (mode == MapViewMode.OUTLINE) false else it.isMultiSelectMode,
+                linkSourceNodeId = if (mode == MapViewMode.OUTLINE) null else it.linkSourceNodeId,
+            )
+        }
+        if (mode == MapViewMode.CANVAS && needsRelayoutOnCanvasReturn) {
+            needsRelayoutOnCanvasReturn = false
+            val layout = uiState.value.layoutType
+            viewModelScope.launch {
+                repository.applyLayout(mapId, layout, _measuredSizesDp.toMap())
+                _events.tryEmit(CanvasEvent.FitToScreen)
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Selection & Cross-Link Target Picking
+    // -------------------------------------------------------------------------
+    fun selectNode(nodeId: Long?) {
+        val currentLinkSource = _controlState.value.linkSourceNodeId
+        if (currentLinkSource != null) {
+            if (nodeId == null) {
+                cancelLinkMode()
+            } else if (nodeId == currentLinkSource) {
+                _events.tryEmit(CanvasEvent.ShowSnackbar("Select a different node to link."))
+            } else {
+                createLink(currentLinkSource, nodeId)
+            }
+            return
+        }
+
+        _controlState.update { state ->
+            if (nodeId == null) {
+                state.copy(isMultiSelectMode = false, selectedNodeIds = emptySet())
+            } else if (state.isMultiSelectMode) {
+                val updated = state.selectedNodeIds.toMutableSet()
+                if (!updated.add(nodeId)) updated.remove(nodeId)
+                state.copy(
+                    selectedNodeIds = updated,
+                    isMultiSelectMode = updated.isNotEmpty(),
+                )
+            } else {
+                state.copy(selectedNodeIds = setOf(nodeId))
+            }
+        }
+    }
+
+    fun startLinkModeFromSelected() {
+        val sourceId = uiState.value.selectedNodeId ?: return
+        _controlState.update {
+            it.copy(
+                isMultiSelectMode = false,
+                linkSourceNodeId = sourceId,
+            )
+        }
+    }
+
+    fun cancelLinkMode() {
+        _controlState.update { it.copy(linkSourceNodeId = null) }
+    }
+
+    private fun createLink(fromNodeId: Long, toNodeId: Long) {
+        recordUndoPoint()
+        _controlState.update { it.copy(linkSourceNodeId = null, selectedNodeIds = setOf(toNodeId)) }
+        viewModelScope.launch {
+            val id = repository.addLink(
+                mapId = mapId,
+                fromNodeId = fromNodeId,
+                toNodeId = toNodeId,
+                label = "",
+                lineStyle = LinkLineStyle.DASHED,
+                colorHex = "#38BDF8",
+            )
+            if (id == null) {
+                undoManager.discardLastUndo()
+                bumpHistory()
+                _events.tryEmit(CanvasEvent.ShowSnackbar("These nodes are already linked."))
+            } else {
+                _events.tryEmit(CanvasEvent.ShowSnackbar("Link created. Tap its midpoint pill to edit."))
+            }
+        }
+    }
+
+    fun updateLink(link: NodeLinkEntity) {
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.updateLink(link)
+        }
+    }
+
+    fun deleteLink(linkId: Long) {
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.deleteLink(mapId, linkId)
+        }
+    }
+
+    fun enterMultiSelectWith(nodeId: Long? = null) {
+        _controlState.update { state ->
+            if (state.isMultiSelectMode && nodeId == null) {
+                state.copy(isMultiSelectMode = false, selectedNodeIds = emptySet())
+            } else {
+                val seed = when {
+                    nodeId != null -> setOf(nodeId)
+                    state.selectedNodeIds.isNotEmpty() -> state.selectedNodeIds
+                    else -> uiState.value.visibleNodes.firstOrNull()?.id?.let(::setOf) ?: emptySet()
+                }
+                state.copy(
+                    isMultiSelectMode = seed.isNotEmpty(),
+                    selectedNodeIds = seed,
+                    linkSourceNodeId = null,
+                )
+            }
+        }
+    }
+
+    fun selectAllVisible() {
+        val allVisibleIds = uiState.value.visibleNodes.mapTo(mutableSetOf()) { it.id }
+        _controlState.update {
+            it.copy(
+                isMultiSelectMode = allVisibleIds.isNotEmpty(),
+                selectedNodeIds = allVisibleIds,
+            )
+        }
+    }
+
+    fun clearSelection() {
+        _controlState.update {
+            it.copy(isMultiSelectMode = false, selectedNodeIds = emptySet(), linkSourceNodeId = null)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // In-Map Search & Filter
+    // -------------------------------------------------------------------------
+    fun toggleSearch() {
+        _controlState.update { state ->
+            val nextOpen = !state.isSearchOpen
+            state.copy(
+                isSearchOpen = nextOpen,
+                searchQuery = if (!nextOpen) "" else state.searchQuery,
+                searchFilter = if (!nextOpen) MapSearchFilter.ALL else state.searchFilter,
+                activeSearchMatchIndex = 0,
+                highlightedNodeId = null,
+            )
+        }
+    }
+
+    fun closeSearch() {
+        _controlState.update {
+            it.copy(
+                isSearchOpen = false,
+                searchQuery = "",
+                searchFilter = MapSearchFilter.ALL,
+                activeSearchMatchIndex = 0,
+                highlightedNodeId = null,
+            )
+        }
+    }
+
+    fun onSearchQueryChanged(query: String) {
+        _controlState.update { it.copy(searchQuery = query, activeSearchMatchIndex = 0) }
+    }
+
+    fun onSearchFilterSelected(filter: MapSearchFilter) {
+        _controlState.update { it.copy(searchFilter = filter, activeSearchMatchIndex = 0) }
+    }
+
+    fun jumpToNextSearchMatch() {
+        val matches = uiState.value.searchMatchNodeIds
+        if (matches.isEmpty()) return
+        val nextIndex = (uiState.value.activeSearchMatchIndex + 1).mod(matches.size)
+        focusSearchMatch(nextIndex, matches[nextIndex])
+    }
+
+    fun jumpToPreviousSearchMatch() {
+        val matches = uiState.value.searchMatchNodeIds
+        if (matches.isEmpty()) return
+        val prevIndex = (uiState.value.activeSearchMatchIndex - 1).mod(matches.size)
+        focusSearchMatch(prevIndex, matches[prevIndex])
+    }
+
+    private fun focusSearchMatch(index: Int, nodeId: Long) {
+        _controlState.update {
+            it.copy(
+                activeSearchMatchIndex = index,
+                selectedNodeIds = setOf(nodeId),
+                isMultiSelectMode = false,
+                highlightedNodeId = nodeId,
+            )
+        }
+        viewModelScope.launch {
+            repository.expandAncestorsOf(mapId, nodeId)
+            delay(80)
+            _events.tryEmit(CanvasEvent.CenterOnNode(nodeId = nodeId, minZoom = 0.9f))
+            delay(1800)
+            _controlState.update { state ->
+                if (state.highlightedNodeId == nodeId) state.copy(highlightedNodeId = null) else state
+            }
+        }
+    }
+
+    private fun computeSearchMatches(
+        nodes: List<NodeEntity>,
+        checklistByNodeId: Map<Long, List<NodeChecklistItemEntity>>,
+        query: String,
+        filter: MapSearchFilter,
+    ): List<Long> {
+        val q = query.trim().lowercase()
+        return nodes.filter { node ->
+            val tags = NodeTagsCodec.decode(node.tagsJson)
+            val tagsLower = tags.map { it.lowercase() }
+            val items = checklistByNodeId[node.id].orEmpty()
+
+            val passesFilter = when (filter) {
+                MapSearchFilter.ALL -> true
+                MapSearchFilter.URGENT -> "urgent" in tagsLower
+                MapSearchFilter.PENDING -> "pending" in tagsLower
+                MapSearchFilter.DONE -> "done" in tagsLower
+                MapSearchFilter.HAS_NOTES -> node.note.isNotBlank()
+                MapSearchFilter.HAS_TASKS -> items.isNotEmpty()
+            }
+            if (!passesFilter) return@filter false
+
+            if (q.isEmpty()) return@filter true
+
+            node.text.contains(q, ignoreCase = true) ||
+                node.note.contains(q, ignoreCase = true) ||
+                node.iconEmoji.contains(q, ignoreCase = true) ||
+                tags.any { it.contains(q, ignoreCase = true) } ||
+                items.any { it.text.contains(q, ignoreCase = true) }
+        }.map { it.id }
+    }
+
+    // -------------------------------------------------------------------------
+    // Drag (single node OR multi-select group drag moving all together)
+    // -------------------------------------------------------------------------
+    fun onNodeDragBy(draggedNodeId: Long, deltaWorldX: Float, deltaWorldY: Float) {
+        val state = uiState.value
+        if (preDragSnapshot == null) {
+            preDragSnapshot = currentSnapshot()
+        }
+        val targets = if (state.isMultiSelectMode && draggedNodeId in state.selectedNodeIds) {
+            state.selectedNodeIds
+        } else {
+            setOf(draggedNodeId)
+        }
+        _controlState.update { control ->
+            val updated = control.dragOffsetsDp.toMutableMap()
+            targets.forEach { id ->
+                val prev = updated[id] ?: WorldPoint(0f, 0f)
+                updated[id] = WorldPoint(prev.x + deltaWorldX, prev.y + deltaWorldY)
+            }
+            control.copy(dragOffsetsDp = updated)
+        }
+    }
+
+    fun onNodeDragEnd(@Suppress("UNUSED_PARAMETER") draggedNodeId: Long) {
+        val state = uiState.value
+        val dragMap = state.dragOffsetsDp
+        if (dragMap.isEmpty()) {
+            preDragSnapshot = null
+            return
+        }
+
+        val updates = mutableMapOf<Long, WorldPoint>()
+        var movedAny = false
+        for ((id, delta) in dragMap) {
+            if (delta.x != 0f || delta.y != 0f) {
+                val node = state.allNodes.firstOrNull { it.id == id } ?: continue
+                updates[id] = WorldPoint(node.posX + delta.x, node.posY + delta.y)
+                movedAny = true
+            }
+        }
+
+        val snapshotToRecord = preDragSnapshot
+        preDragSnapshot = null
+        _controlState.update { it.copy(dragOffsetsDp = emptyMap()) }
+
+        if (movedAny && updates.isNotEmpty()) {
+            snapshotToRecord?.let {
+                undoManager.recordBeforeMutation(it)
+                bumpHistory()
+            }
+            viewModelScope.launch {
+                if (updates.size == 1) {
+                    val (id, pos) = updates.entries.first()
+                    repository.updateNodePosition(mapId, id, pos.x, pos.y)
+                } else {
+                    repository.updateNodePositionsBatch(mapId, updates)
+                }
+            }
+        }
+    }
+
+    fun onNodeDragCancel() {
+        preDragSnapshot = null
+        _controlState.update { it.copy(dragOffsetsDp = emptyMap()) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Undo / Redo
+    // -------------------------------------------------------------------------
+    fun undo() {
+        val current = currentSnapshot() ?: return
+        val previous = undoManager.undo(current) ?: return
+        bumpHistory()
+        val layoutChanged = previous.layoutType != current.layoutType
+        viewModelScope.launch {
+            repository.restoreMapSnapshot(mapId, previous)
+            if (layoutChanged) {
+                _events.tryEmit(CanvasEvent.FitToScreen)
+            }
+        }
+    }
+
+    fun redo() {
+        val current = currentSnapshot() ?: return
+        val next = undoManager.redo(current) ?: return
+        bumpHistory()
+        val layoutChanged = next.layoutType != current.layoutType
+        viewModelScope.launch {
+            repository.restoreMapSnapshot(mapId, next)
+            if (layoutChanged) {
+                _events.tryEmit(CanvasEvent.FitToScreen)
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Map, Floating Node & Node Mutations
+    // -------------------------------------------------------------------------
+    fun renameMap(newTitle: String) {
+        viewModelScope.launch {
+            repository.renameMap(mapId, newTitle)
+        }
+    }
+
+    fun addFloatingNode(worldPosX: Float, worldPosY: Float) {
+        recordUndoPoint()
+        viewModelScope.launch {
+            val newId = repository.addFloatingNode(
+                mapId = mapId,
+                posX = worldPosX,
+                posY = worldPosY,
+                text = "Floating Note",
+            )
+            _controlState.update {
+                it.copy(
+                    isMultiSelectMode = false,
+                    selectedNodeIds = setOf(newId),
+                    linkSourceNodeId = null,
+                )
+            }
+            _events.tryEmit(CanvasEvent.CenterOnNode(nodeId = newId, minZoom = 0.85f))
+        }
+    }
+
+    fun addChildToNode(parentId: Long, fromOutline: Boolean = false) {
+        val state = uiState.value
+        val parent = state.allNodes.firstOrNull { it.id == parentId } ?: return
+        recordUndoPoint()
+        if (fromOutline && !parent.isFloating) needsRelayoutOnCanvasReturn = true
+        viewModelScope.launch {
+            val newId = repository.addChildNode(
+                mapId = mapId,
+                parent = parent,
+                text = "New Idea",
+                layoutType = state.layoutType,
+                measuredSizesDp = _measuredSizesDp.toMap(),
+            )
+            _controlState.update {
+                it.copy(isMultiSelectMode = false, selectedNodeIds = setOf(newId))
+            }
+        }
+    }
+
+    fun addChildToSelected() {
+        val parentId = uiState.value.selectedNode?.id ?: return
+        addChildToNode(parentId, fromOutline = false)
+    }
+
+    fun addSiblingToSelected() {
+        val state = uiState.value
+        val selected = state.selectedNode ?: return
+        if (selected.parentId == null) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            val newId = repository.addSiblingNode(
+                mapId = mapId,
+                selectedNode = selected,
+                text = "New Idea",
+                layoutType = state.layoutType,
+                measuredSizesDp = _measuredSizesDp.toMap(),
+            )
+            if (newId != null) {
+                _controlState.update {
+                    it.copy(isMultiSelectMode = false, selectedNodeIds = setOf(newId))
+                }
+            }
+        }
+    }
+
+    fun updateNodeText(nodeId: Long, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val existing = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
+        if (existing.text == clean) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.updateNodeText(mapId, nodeId, clean)
+        }
+    }
+
+    fun updateNodeRichDetails(
+        nodeId: Long,
+        iconEmoji: String,
+        note: String,
+        url: String,
+        tags: List<String>,
+        imagePath: String?,
+    ) {
+        val existing = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
+        val nextTagsJson = NodeTagsCodec.encode(tags)
+        if (existing.iconEmoji == iconEmoji.trim() &&
+            existing.note == note &&
+            existing.url == url.trim() &&
+            existing.tagsJson == nextTagsJson &&
+            existing.imagePath == imagePath
+        ) {
+            return
+        }
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.updateNodeRichDetails(
+                mapId = mapId,
+                nodeId = nodeId,
+                iconEmoji = iconEmoji,
+                note = note,
+                url = url,
+                tagsJson = nextTagsJson,
+                imagePath = imagePath,
+            )
+        }
+    }
+
+    // Checklist actions
+    fun addChecklistItem(nodeId: Long, text: String) {
+        if (text.trim().isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.addChecklistItem(mapId, nodeId, text)
+        }
+    }
+
+    fun toggleChecklistItem(itemId: Long, isDone: Boolean) {
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.toggleChecklistDone(mapId, itemId, isDone)
+        }
+    }
+
+    fun updateChecklistItemText(itemId: Long, text: String) {
+        if (text.trim().isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.updateChecklistText(mapId, itemId, text)
+        }
+    }
+
+    fun moveChecklistItem(nodeId: Long, itemId: Long, moveUp: Boolean) {
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.moveChecklistItem(mapId, nodeId, itemId, moveUp)
+        }
+    }
+
+    fun deleteChecklistItem(itemId: Long) {
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.deleteChecklistItem(mapId, itemId)
+        }
+    }
+
+    fun updateSelectedColor(colorHex: String) {
+        val targets = uiState.value.selectedNodeIds
+        if (targets.isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            if (targets.size == 1) {
+                repository.updateNodeColor(mapId, targets.first(), colorHex)
+            } else {
+                repository.updateNodesColorBatch(mapId, targets, colorHex)
+            }
+        }
+    }
+
+    fun updateSelectedShape(shape: NodeShape) {
+        val targets = uiState.value.selectedNodeIds
+        if (targets.isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            if (targets.size == 1) {
+                repository.updateNodeShape(mapId, targets.first(), shape)
+            } else {
+                repository.updateNodesShapeBatch(mapId, targets, shape)
+            }
+        }
+    }
+
+    fun toggleCollapse(nodeId: Long) {
+        val node = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
+        if (node.id !in uiState.value.nodeIdsWithChildren) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.toggleNodeCollapsed(mapId, node)
+        }
+    }
+
+    fun deleteNode(nodeId: Long, fromOutline: Boolean = false) {
+        val node = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
+        if (node.isMainRoot) {
+            _events.tryEmit(CanvasEvent.ShowSnackbar("Root node cannot be deleted."))
+            return
+        }
+        val parentId = node.parentId
+        recordUndoPoint()
+        if (fromOutline && !node.isFloating) needsRelayoutOnCanvasReturn = true
+        viewModelScope.launch {
+            repository.deleteNodeSubtree(mapId, nodeId)
+            _controlState.update {
+                it.copy(
+                    isMultiSelectMode = false,
+                    selectedNodeIds = parentId?.let(::setOf) ?: emptySet(),
+                )
+            }
+        }
+    }
+
+    fun deleteSelectedNodes() {
+        val targets = uiState.value.selectedNodeIds
+        if (targets.isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            val result = repository.deleteNodesBatch(mapId, targets)
+            _controlState.update {
+                it.copy(isMultiSelectMode = false, selectedNodeIds = emptySet())
+            }
+            when {
+                result.rootSkipped && result.deletedCount > 0 -> {
+                    _events.tryEmit(
+                        CanvasEvent.ShowSnackbar("Deleted ${result.deletedCount} node(s). Root node was protected.")
+                    )
+                }
+                result.rootSkipped && result.deletedCount == 0 -> {
+                    _events.tryEmit(
+                        CanvasEvent.ShowSnackbar("Root node cannot be deleted.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyLayout(layoutType: MapLayoutType) {
+        recordUndoPoint()
+        needsRelayoutOnCanvasReturn = false
+        viewModelScope.launch {
+            repository.applyLayout(mapId, layoutType, _measuredSizesDp.toMap())
+            _events.tryEmit(CanvasEvent.FitToScreen)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Group 4: Branch Import (1-step Undo) & JSON Export
+    // -------------------------------------------------------------------------
+    suspend fun buildExportJson(): String? = repository.buildMapExportJson(mapId)
+
+    suspend fun buildExportMarkdown(): String? = repository.buildMapMarkdown(mapId)
+
+    /**
+     * Attaches a validated JSON branch under [parentNodeId], capturing the full pre-import
+     * map snapshot (nodes, checklists, cross-links, layout) inside UndoRedoManager so one tap
+     * on Undo cleanly reverts the entire imported branch.
+     */
+    suspend fun attachImportedBranch(
+        parentNodeId: Long,
+        document: ParsedMindMapDocument,
+    ): Boolean {
+        val snapshot = currentSnapshot() ?: run {
+            val exportData = repository.getMapExportData(mapId) ?: return false
+            MapSnapshot(
+                layoutType = exportData.map.layoutType,
+                nodes = exportData.nodes,
+                checklistItems = exportData.checklistItems,
+                links = exportData.links,
+            )
+        }
+        undoManager.recordBeforeMutation(snapshot)
+        bumpHistory()
+
+        val result = repository.importBranchUnderNode(
+            mapId = mapId,
+            parentNodeId = parentNodeId,
+            document = document,
+        )
+        return if (result != null) {
+            _controlState.update {
+                it.copy(
+                    isMultiSelectMode = false,
+                    selectedNodeIds = setOf(result.branchRootNodeId),
+                    linkSourceNodeId = null,
+                )
+            }
+            _events.tryEmit(
+                CanvasEvent.ShowSnackbar(
+                    "Attached ${result.insertedNodeCount} node(s) — tap Undo anytime to revert."
+                )
+            )
+            _events.tryEmit(CanvasEvent.FitToScreen)
+            true
+        } else {
+            undoManager.discardLastUndo()
+            bumpHistory()
+            _events.tryEmit(CanvasEvent.ShowSnackbar("Could not attach branch to selected node."))
+            false
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Outline Hierarchy Actions
+    // -------------------------------------------------------------------------
+    fun indentNode(nodeId: Long) {
+        val row = uiState.value.outlineRows.firstOrNull { it.node.id == nodeId } ?: return
+        if (!row.canIndent) return
+        recordUndoPoint()
+        needsRelayoutOnCanvasReturn = true
+        viewModelScope.launch {
+            val changed = repository.indentNode(mapId, nodeId)
+            if (!changed) {
+                undoManager.discardLastUndo()
+                bumpHistory()
+            }
+        }
+    }
+
+    fun outdentNode(nodeId: Long) {
+        val row = uiState.value.outlineRows.firstOrNull { it.node.id == nodeId } ?: return
+        if (!row.canOutdent) return
+        recordUndoPoint()
+        needsRelayoutOnCanvasReturn = true
+        viewModelScope.launch {
+            val changed = repository.outdentNode(mapId, nodeId)
+            if (!changed) {
+                undoManager.discardLastUndo()
+                bumpHistory()
+            }
+        }
+    }
+
+    fun moveNodeSibling(nodeId: Long, moveUp: Boolean) {
+        val row = uiState.value.outlineRows.firstOrNull { it.node.id == nodeId } ?: return
+        val allowed = if (moveUp) row.canMoveUp else row.canMoveDown
+        if (!allowed) return
+        recordUndoPoint()
+        needsRelayoutOnCanvasReturn = true
+        viewModelScope.launch {
+            val changed = repository.moveNodeSibling(mapId, nodeId, moveUp)
+            if (!changed) {
+                undoManager.discardLastUndo()
+                bumpHistory()
+            }
+        }
+    }
+
+    private fun buildOutlineRows(
+        nodes: List<NodeEntity>,
+        withChildren: Set<Long>,
+        hiddenCounts: Map<Long, Int>,
+        progressByNodeId: Map<Long, NodeProgress>,
+    ): List<OutlineRow> {
+        if (nodes.isEmpty()) return emptyList()
+        val nodeById = nodes.associateBy { it.id }
+        val childrenByParent = nodes
+            .sortedWith(compareBy<NodeEntity> { it.orderIndex }.thenBy { it.id })
+            .groupBy { it.parentId }
+        val roots = nodes
+            .filter { it.parentId == null || it.parentId !in nodeById }
+            .sortedWith(
+                compareBy<NodeEntity> { it.isFloating }
+                    .thenBy { it.parentId != null }
+                    .thenBy { it.orderIndex }
+                    .thenBy { it.id }
+            )
+
+        val rows = mutableListOf<OutlineRow>()
+        val visited = mutableSetOf<Long>()
+
+        fun visit(
+            node: NodeEntity,
+            depth: Int,
+            siblingIndex: Int,
+            siblingCount: Int,
+            ancestorColors: List<String>,
+        ) {
+            if (!visited.add(node.id)) return
+            val parent = node.parentId?.let { nodeById[it] }
+            rows.add(
+                OutlineRow(
+                    node = node,
+                    depth = depth,
+                    hasChildren = node.id in withChildren,
+                    hiddenDescendantCount = hiddenCounts[node.id] ?: 0,
+                    canIndent = node.parentId != null && siblingIndex > 0,
+                    canOutdent = parent?.parentId != null,
+                    canMoveUp = node.parentId != null && siblingIndex > 0,
+                    canMoveDown = node.parentId != null && siblingIndex < siblingCount - 1,
+                    ancestorColors = ancestorColors,
+                    progress = progressByNodeId[node.id] ?: NodeProgress(0, 0, 0, 0),
+                    tags = NodeTagsCodec.decode(node.tagsJson),
+                )
+            )
+            if (!node.isCollapsed) {
+                val kids = childrenByParent[node.id].orEmpty()
+                val nextColors = ancestorColors + node.colorHex
+                kids.forEachIndexed { idx, child ->
+                    visit(child, depth + 1, idx, kids.size, nextColors)
+                }
+            }
+        }
+
+        roots.forEachIndexed { idx, root ->
+            visit(root, depth = 0, siblingIndex = idx, siblingCount = roots.size, ancestorColors = emptyList())
+        }
+        return rows
+    }
+}

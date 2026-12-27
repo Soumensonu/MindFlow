@@ -1,0 +1,6 @@
+{
+  "name": "MindFlow",
+  "description": "Offline-first mind mapping studio with an infinite dot-grid canvas, color-matched Bezier branches, and live mini map previews.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

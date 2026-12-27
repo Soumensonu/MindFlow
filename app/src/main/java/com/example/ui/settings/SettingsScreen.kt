@@ -1,0 +1,847 @@
+package com.example.ui.settings
+
+import android.app.Activity
+import android.net.Uri
+import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Password
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.RoundedCorner
+import androidx.compose.material.icons.outlined.SdStorage
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.R
+import com.example.data.local.NodeShape
+import com.example.data.media.ImageAttachmentStorage
+import com.example.data.preferences.AppLanguage
+import com.example.data.preferences.MindFlowSettings
+import com.example.data.preferences.ThemeMode
+import com.example.data.repository.MindFlowRepository
+import com.example.data.security.AppLockManager
+import com.example.domain.backup.BackupPreview
+import com.example.domain.backup.BackupRestoreMode
+import com.example.domain.backup.MindFlowBackupManager
+import com.example.domain.layout.MapLayoutType
+import com.example.ui.security.SetupPinDialog
+import com.example.ui.theme.MindFlowTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SettingsScreen(
+    repository: MindFlowRepository,
+    imageStorage: ImageAttachmentStorage,
+    backupManager: MindFlowBackupManager,
+    appLockManager: AppLockManager,
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val scope = rememberCoroutineScope()
+    val extras = MindFlowTheme.extras
+
+    val settings by repository.settingsFlow.collectAsStateWithLifecycle(initialValue = MindFlowSettings())
+    val lockEnabled by appLockManager.lockEnabledFlow.collectAsStateWithLifecycle()
+    val biometricEnabled by appLockManager.biometricEnabledFlow.collectAsStateWithLifecycle()
+    val canBiometrics = remember { appLockManager.canUseBiometrics() }
+
+    var storageStats by remember { mutableStateOf(ImageAttachmentStorage.ImageStorageStats(0, 0L)) }
+    var isBusy by remember { mutableStateOf(false) }
+    var showPinSetupDialog by remember { mutableStateOf(false) }
+    var pendingRestorePreview by remember { mutableStateOf<BackupPreview?>(null) }
+    var confirmReplaceAll by remember { mutableStateOf(false) }
+
+    suspend fun refreshStorageStats() {
+        storageStats = imageStorage.getStorageStats()
+    }
+
+    LaunchedEffect(Unit) {
+        refreshStorageStats()
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBusy = true
+            try {
+                val summary = withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        backupManager.writeBackupZip(stream)
+                    }
+                }
+                if (summary != null) {
+                    onShowMessage(
+                        "Backup saved: ${summary.mapCount} maps, ${summary.folderCount} folders, ${summary.imageCount} photos."
+                    )
+                } else {
+                    onShowMessage("Could not open backup destination.")
+                }
+            } catch (ex: Exception) {
+                onShowMessage(ex.message ?: "Backup failed.")
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBusy = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        backupManager.inspectBackupZip(stream)
+                    } ?: Result.failure(IllegalArgumentException("Could not open selected backup file."))
+                }
+                result
+                    .onSuccess { preview -> pendingRestorePreview = preview }
+                    .onFailure { err -> onShowMessage(err.message ?: "Invalid backup archive.") }
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 680.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+
+            // =================================================================
+            // 1. Appearance & Canvas
+            // =================================================================
+            SettingsSectionCard(
+                title = stringResource(R.string.settings_section_appearance),
+                icon = Icons.Outlined.Palette,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_theme),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        val labelRes = when (mode) {
+                            ThemeMode.SYSTEM -> R.string.settings_theme_system
+                            ThemeMode.DARK -> R.string.settings_theme_dark
+                            ThemeMode.LIGHT -> R.string.settings_theme_light
+                        }
+                        FilterChip(
+                            selected = settings.themeMode == mode,
+                            onClick = { scope.launch { repository.setThemeMode(mode) } },
+                            label = { Text(stringResource(labelRes)) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_theme_${mode.name.lowercase()}"),
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = extras.subtleBorder)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.GridOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = stringResource(R.string.settings_dot_grid),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_dot_grid_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = settings.showDotGrid,
+                        onCheckedChange = { scope.launch { repository.setShowDotGrid(it) } },
+                        modifier = Modifier.testTag("settings_dot_grid_switch"),
+                    )
+                }
+
+                HorizontalDivider(color = extras.subtleBorder)
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.AccountTree,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_default_layout),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MapLayoutType.entries.forEach { layout ->
+                        FilterChip(
+                            selected = settings.defaultLayout == layout,
+                            onClick = { scope.launch { repository.setDefaultLayout(layout) } },
+                            label = { Text(layout.label) },
+                            modifier = Modifier.testTag("settings_layout_${layout.name.lowercase()}"),
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = extras.subtleBorder)
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.RoundedCorner,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_default_shape),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NodeShape.entries.forEach { shape ->
+                        val labelRes = when (shape) {
+                            NodeShape.ROUNDED -> R.string.shape_rounded
+                            NodeShape.PILL -> R.string.shape_pill
+                            NodeShape.RECTANGLE -> R.string.shape_rectangle
+                        }
+                        FilterChip(
+                            selected = settings.defaultNodeShape == shape,
+                            onClick = { scope.launch { repository.setDefaultNodeShape(shape) } },
+                            label = { Text(stringResource(labelRes)) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            // =================================================================
+            // 2. Language Selector
+            // =================================================================
+            SettingsSectionCard(
+                title = stringResource(R.string.settings_section_language),
+                icon = Icons.Outlined.Language,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = settings.language == lang,
+                            onClick = {
+                                if (settings.language != lang) {
+                                    scope.launch {
+                                        repository.setLanguage(lang)
+                                        activity?.recreate()
+                                    }
+                                }
+                            },
+                            label = { Text(lang.nativeName) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_lang_${lang.code}"),
+                        )
+                    }
+                }
+            }
+
+            // =================================================================
+            // 3. Data & Security
+            // =================================================================
+            SettingsSectionCard(
+                title = stringResource(R.string.settings_section_data),
+                icon = Icons.Outlined.Lock,
+            ) {
+                // Full Backup & Restore
+                SettingsActionRow(
+                    icon = Icons.Outlined.Archive,
+                    title = stringResource(R.string.settings_backup_export),
+                    subtitle = stringResource(R.string.settings_backup_export_desc),
+                    enabled = !isBusy,
+                    testTag = "settings_export_backup_button",
+                    onClick = {
+                        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                        backupExportLauncher.launch("mindflow_backup_$stamp.zip")
+                    },
+                )
+
+                SettingsActionRow(
+                    icon = Icons.Outlined.Restore,
+                    title = stringResource(R.string.settings_backup_restore),
+                    subtitle = stringResource(R.string.settings_backup_restore_desc),
+                    enabled = !isBusy,
+                    testTag = "settings_restore_backup_button",
+                    onClick = {
+                        backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    },
+                )
+
+                HorizontalDivider(color = extras.subtleBorder)
+
+                // Privacy App Lock
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = stringResource(R.string.settings_app_lock),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_app_lock_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = lockEnabled,
+                        onCheckedChange = { wantEnabled ->
+                            if (wantEnabled) {
+                                if (appLockManager.hasPin()) {
+                                    appLockManager.setLockEnabled(true)
+                                } else {
+                                    showPinSetupDialog = true
+                                }
+                            } else {
+                                appLockManager.setLockEnabled(false)
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_app_lock_switch"),
+                    )
+                }
+
+                if (lockEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { showPinSetupDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Outlined.Password, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.settings_change_pin))
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Fingerprint,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.settings_biometric),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (!canBiometrics) {
+                                    Text(
+                                        text = stringResource(R.string.settings_biometric_unavailable),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        Switch(
+                            checked = biometricEnabled && canBiometrics,
+                            enabled = canBiometrics,
+                            onCheckedChange = { appLockManager.setBiometricEnabled(it) },
+                            modifier = Modifier.testTag("settings_biometric_switch"),
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = extras.subtleBorder)
+
+                // Offline Image Storage + Cleanup
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SdStorage,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = stringResource(R.string.settings_storage_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "${storageStats.fileCount} files • ${Formatter.formatShortFileSize(context, storageStats.totalBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                isBusy = true
+                                try {
+                                    val refs = repository.getReferencedImagePaths()
+                                    val result = imageStorage.deleteUnusedImages(refs)
+                                    refreshStorageStats()
+                                    val msg = if (result.deletedFiles == 0) {
+                                        "No unused images found."
+                                    } else {
+                                        "Cleaned ${result.deletedFiles} unused image(s), freed ${Formatter.formatShortFileSize(context, result.freedBytes)}."
+                                    }
+                                    onShowMessage(msg)
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_clean_images_button"),
+                    ) {
+                        Icon(
+                            Icons.Outlined.CleaningServices,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(stringResource(R.string.settings_clean_images), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            // =================================================================
+            // 4. About & Offline Privacy Badge
+            // =================================================================
+            SettingsSectionCard(
+                title = stringResource(R.string.settings_section_about),
+                icon = Icons.Outlined.Info,
+            ) {
+                val badgeColor = if (extras.isDark) Color(0xFF34D399) else Color(0xFF059669)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = badgeColor.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Shield,
+                            contentDescription = null,
+                            tint = badgeColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.settings_privacy_badge),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = badgeColor,
+                        )
+                    }
+                }
+            }
+
+            if (isBusy) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Working…", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showPinSetupDialog) {
+        SetupPinDialog(
+            onDismiss = { showPinSetupDialog = false },
+            onPinConfirmed = { pin ->
+                showPinSetupDialog = false
+                appLockManager.setPin(pin)
+                onShowMessage("Privacy App Lock PIN saved securely.")
+            },
+        )
+    }
+
+    pendingRestorePreview?.let { preview ->
+        if (!confirmReplaceAll) {
+            AlertDialog(
+                onDismissRequest = { pendingRestorePreview = null },
+                title = { Text(stringResource(R.string.restore_preview_title)) },
+                text = {
+                    val dateStr = SimpleDateFormat("MMM d, yyyy • HH:mm", Locale.getDefault())
+                        .format(Date(preview.createdAt))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Backup v${preview.formatVersion} • $dateStr",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "• ${preview.folderCount} folder(s)\n• ${preview.mapCount} mind map(s)\n• ${preview.nodeCount} node(s)\n• ${preview.checklistCount} checklist task(s)\n• ${preview.linkCount} cross-link(s)\n• ${preview.imageCount} attached photo(s)",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { confirmReplaceAll = true },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.restore_replace_all),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val p = preview
+                            pendingRestorePreview = null
+                            scope.launch {
+                                isBusy = true
+                                try {
+                                    val summary = backupManager.restoreBackup(p, BackupRestoreMode.MERGE)
+                                    refreshStorageStats()
+                                    onShowMessage("Merged ${summary.mapCount} map(s) and ${summary.imageCount} photo(s).")
+                                } catch (ex: Exception) {
+                                    onShowMessage(ex.message ?: "Restore failed.")
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.restore_merge))
+                    }
+                },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = {
+                    confirmReplaceAll = false
+                    pendingRestorePreview = null
+                },
+                title = { Text(stringResource(R.string.restore_replace_confirm_title)) },
+                text = { Text(stringResource(R.string.restore_replace_confirm_message)) },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            confirmReplaceAll = false
+                        },
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val p = preview
+                            confirmReplaceAll = false
+                            pendingRestorePreview = null
+                            scope.launch {
+                                isBusy = true
+                                try {
+                                    val summary = backupManager.restoreBackup(p, BackupRestoreMode.REPLACE_ALL)
+                                    refreshStorageStats()
+                                    onShowMessage("Restored ${summary.mapCount} map(s) and ${summary.imageCount} photo(s).")
+                                } catch (ex: Exception) {
+                                    onShowMessage(ex.message ?: "Restore failed.")
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.restore_replace_all))
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    icon: ImageVector,
+    content: @Composable () -> Unit,
+) {
+    val extras = MindFlowTheme.extras
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extras.subtleBorder),
+        tonalElevation = if (extras.isDark) 2.dp else 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .testTag(testTag),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
