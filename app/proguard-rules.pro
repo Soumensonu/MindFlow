@@ -58,11 +58,17 @@
 -keep class org.xmlpull.** { *; }
 -dontwarn org.xmlpull.**
 
-# AndroidX Credential Manager & Google Identity Services (optional Drive backup)
+# AndroidX Credential Manager, Google Identity Services & Play Services Auth (Drive sync)
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.android.gms.auth.api.identity.** { *; }
+-keep class com.google.android.gms.common.api.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
 -dontwarn androidx.credentials.**
 -dontwarn com.google.android.libraries.identity.googleid.**
+-dontwarn com.google.android.gms.auth.**
+-dontwarn com.google.android.gms.common.**
+-dontwarn com.google.android.gms.tasks.**
 
 # Suppress benign warnings from optional transitive references in release shrinking
 -dontwarn java.lang.invoke.StringConcatFactory

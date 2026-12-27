@@ -13,6 +13,7 @@ import com.example.data.security.AppLockManager
 import com.example.data.security.DriveBackupConfigStorage
 import com.example.domain.backup.MapSafetySnapshotStorage
 import com.example.domain.backup.MindFlowBackupManager
+import com.example.domain.backup.MindFlowSyncEngine
 import com.example.widget.MindFlowWidgetProvider
 
 class AppContainer(application: Application) {
@@ -49,11 +50,25 @@ class AppContainer(application: Application) {
     val backupManager: MindFlowBackupManager by lazy {
         MindFlowBackupManager(database, imageStorage, voiceNoteStorage, themePreferences)
     }
+    val syncEngine: MindFlowSyncEngine by lazy {
+        MindFlowSyncEngine(
+            database = database,
+            imageStorage = imageStorage,
+            voiceNoteStorage = voiceNoteStorage,
+            themePreferences = themePreferences,
+            backupManager = backupManager,
+            configStorage = driveBackupConfigStorage,
+            driveClient = driveBackupClient,
+            onMapsChanged = { MindFlowWidgetProvider.requestRefresh(application) },
+        )
+    }
     val repository: MindFlowRepository by lazy {
         MindFlowRepository(
             database = database,
             themePreferences = themePreferences,
             onMapsChanged = { MindFlowWidgetProvider.requestRefresh(application) },
+            onMapDeleted = { mapId -> driveBackupConfigStorage.recordMapDeleted(mapId) },
+            onDataMutated = { syncEngine.scheduleDebouncedAutoSync() },
         )
     }
 }
@@ -65,5 +80,6 @@ class MindFlowApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.syncEngine.triggerLaunchAutoSync()
     }
 }

@@ -63,6 +63,8 @@ class MindFlowRepository(
     private val database: MindFlowDatabase,
     private val themePreferences: ThemePreferences,
     private val onMapsChanged: (() -> Unit)? = null,
+    private val onMapDeleted: ((Long) -> Unit)? = null,
+    private val onDataMutated: (() -> Unit)? = null,
 ) {
     private val mapDao = database.mindMapDao()
     private val nodeDao = database.nodeDao()
@@ -70,6 +72,11 @@ class MindFlowRepository(
     private val linkDao = database.nodeLinkDao()
     private val folderDao = database.folderDao()
     private val groupDao = database.nodeGroupDao()
+
+    private suspend fun touchMapAndNotify(mapId: Long) {
+        mapDao.touchMap(mapId, System.currentTimeMillis())
+        onDataMutated?.invoke()
+    }
 
     val settingsFlow: Flow<MindFlowSettings> = themePreferences.settingsFlow
     val darkModeEnabled: Flow<Boolean> = themePreferences.darkModeEnabled
@@ -173,21 +180,21 @@ class MindFlowRepository(
     suspend fun addGroup(group: com.example.data.local.NodeGroupEntity): Long =
         database.withTransaction {
             val id = groupDao.insertGroup(group)
-            mapDao.touchMap(group.mapId, System.currentTimeMillis())
+            touchMapAndNotify(group.mapId)
             id
         }
 
     suspend fun updateGroup(group: com.example.data.local.NodeGroupEntity) {
         database.withTransaction {
             groupDao.updateGroup(group)
-            mapDao.touchMap(group.mapId, System.currentTimeMillis())
+            touchMapAndNotify(group.mapId)
         }
     }
 
     suspend fun deleteGroup(mapId: Long, groupId: Long) {
         database.withTransaction {
             groupDao.deleteGroupById(groupId)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -211,7 +218,7 @@ class MindFlowRepository(
         database.withTransaction {
             val node = nodeDao.getNodeById(nodeId) ?: return@withTransaction
             nodeDao.updateNode(node.copy(numericValue = numericValue, numericUnit = numericUnit.trim()))
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -219,7 +226,7 @@ class MindFlowRepository(
         database.withTransaction {
             val node = nodeDao.getNodeById(nodeId) ?: return@withTransaction
             nodeDao.updateNode(node.copy(linkedMapId = targetMapId, linkedNodeId = targetNodeId))
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -237,7 +244,7 @@ class MindFlowRepository(
                     voiceNoteDurationMs = if (voiceNotePath.isNullOrBlank()) 0L else voiceNoteDurationMs.coerceAtLeast(0L),
                 )
             )
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -251,7 +258,7 @@ class MindFlowRepository(
             nodeDao.updateNode(
                 node.copy(reminderAtMs = reminderAtMs?.takeIf { it > 0L })
             )
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -279,7 +286,7 @@ class MindFlowRepository(
             }
             if (updated.isNotEmpty()) {
                 nodeDao.updateNodes(updated)
-                mapDao.touchMap(mapId, System.currentTimeMillis())
+                touchMapAndNotify(mapId)
             }
             count
         }
@@ -333,7 +340,7 @@ class MindFlowRepository(
             nodeDao.updateCollapsed(parent.id, false)
         }
         if (insertedIds.isNotEmpty()) {
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
         insertedIds
     }
@@ -418,7 +425,10 @@ class MindFlowRepository(
                 )
             )
             mapId
-        }.also { onMapsChanged?.invoke() }
+        }.also {
+            onMapsChanged?.invoke()
+            onDataMutated?.invoke()
+        }
     }
 
     suspend fun renameMap(mapId: Long, newTitle: String) {
@@ -426,16 +436,20 @@ class MindFlowRepository(
         if (clean.isEmpty()) return
         mapDao.renameMap(mapId, clean, System.currentTimeMillis())
         onMapsChanged?.invoke()
+        onDataMutated?.invoke()
     }
 
     suspend fun togglePinned(map: MindMapEntity) {
         mapDao.updatePinned(map.id, !map.isPinned, System.currentTimeMillis())
         onMapsChanged?.invoke()
+        onDataMutated?.invoke()
     }
 
     suspend fun deleteMap(mapId: Long) {
         mapDao.deleteMapById(mapId)
+        onMapDeleted?.invoke(mapId)
         onMapsChanged?.invoke()
+        onDataMutated?.invoke()
     }
 
     suspend fun duplicateMap(sourceMapId: Long): Long? {
@@ -499,7 +513,10 @@ class MindFlowRepository(
                 linkDao.insertLinks(newLinks)
             }
             newMapId
-        }?.also { onMapsChanged?.invoke() }
+        }?.also {
+            onMapsChanged?.invoke()
+            onDataMutated?.invoke()
+        }
     }
 
     suspend fun addFloatingNode(
@@ -527,7 +544,7 @@ class MindFlowRepository(
                     orderIndex = floatingCount,
                 )
             )
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             newId
         }
     }
@@ -578,7 +595,7 @@ class MindFlowRepository(
                     orderIndex = nextOrder,
                 )
             )
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             newId
         }
     }
@@ -626,7 +643,7 @@ class MindFlowRepository(
                     orderIndex = nextOrder,
                 )
             )
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             newId
         }
     }
@@ -634,7 +651,7 @@ class MindFlowRepository(
     suspend fun updateNodePosition(mapId: Long, nodeId: Long, posX: Float, posY: Float) {
         database.withTransaction {
             nodeDao.updatePosition(nodeId, posX, posY)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -648,7 +665,7 @@ class MindFlowRepository(
             }
             if (updated.isNotEmpty()) {
                 nodeDao.updateNodes(updated)
-                mapDao.touchMap(mapId, System.currentTimeMillis())
+                touchMapAndNotify(mapId)
             }
         }
     }
@@ -657,7 +674,7 @@ class MindFlowRepository(
         val clean = text.trim().ifEmpty { "Idea" }
         database.withTransaction {
             nodeDao.updateText(nodeId, clean)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -681,7 +698,7 @@ class MindFlowRepository(
                     imagePath = imagePath,
                 )
             )
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -689,7 +706,7 @@ class MindFlowRepository(
         val textHex = NodePalette.readableTextHex(colorHex)
         database.withTransaction {
             nodeDao.updateColors(nodeId, colorHex, textHex)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -704,7 +721,7 @@ class MindFlowRepository(
                 .map { it.copy(colorHex = colorHex, textColorHex = textHex) }
             if (updated.isNotEmpty()) {
                 nodeDao.updateNodes(updated)
-                mapDao.touchMap(mapId, System.currentTimeMillis())
+                touchMapAndNotify(mapId)
             }
         }
     }
@@ -712,7 +729,7 @@ class MindFlowRepository(
     suspend fun updateNodeShape(mapId: Long, nodeId: Long, shape: NodeShape) {
         database.withTransaction {
             nodeDao.updateShape(nodeId, shape.storageKey)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -726,7 +743,7 @@ class MindFlowRepository(
                 .map { it.copy(shape = shape.storageKey) }
             if (updated.isNotEmpty()) {
                 nodeDao.updateNodes(updated)
-                mapDao.touchMap(mapId, System.currentTimeMillis())
+                touchMapAndNotify(mapId)
             }
         }
     }
@@ -734,7 +751,7 @@ class MindFlowRepository(
     suspend fun toggleNodeCollapsed(mapId: Long, node: NodeEntity) {
         database.withTransaction {
             nodeDao.updateCollapsed(node.id, !node.isCollapsed)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -768,7 +785,7 @@ class MindFlowRepository(
                     orderIndex = nextOrder,
                 )
             )
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             id
         }
     }
@@ -776,7 +793,7 @@ class MindFlowRepository(
     suspend fun toggleChecklistDone(mapId: Long, itemId: Long, isDone: Boolean) {
         database.withTransaction {
             checklistDao.updateDone(itemId, isDone)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -785,7 +802,7 @@ class MindFlowRepository(
         if (clean.isEmpty()) return
         database.withTransaction {
             checklistDao.updateText(itemId, clean)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -798,14 +815,14 @@ class MindFlowRepository(
             val moved = items.removeAt(idx)
             items.add(targetIdx, moved)
             checklistDao.updateItems(items.mapIndexed { i, it -> it.copy(orderIndex = i) })
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
     suspend fun deleteChecklistItem(mapId: Long, itemId: Long) {
         database.withTransaction {
             checklistDao.deleteItemById(itemId)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -838,7 +855,7 @@ class MindFlowRepository(
                     colorHex = colorHex,
                 )
             )
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             id
         }
     }
@@ -846,14 +863,14 @@ class MindFlowRepository(
     suspend fun updateLink(link: NodeLinkEntity) {
         database.withTransaction {
             linkDao.updateLink(link.copy(label = link.label.trim()))
-            mapDao.touchMap(link.mapId, System.currentTimeMillis())
+            touchMapAndNotify(link.mapId)
         }
     }
 
     suspend fun deleteLink(mapId: Long, linkId: Long) {
         database.withTransaction {
             linkDao.deleteLinkById(linkId)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
         }
     }
 
@@ -867,7 +884,7 @@ class MindFlowRepository(
             if (target.isMainRoot) return@withTransaction 0
             val idsToDelete = NodeGeometry.computeSubtreeIds(nodeId, allNodes)
             nodeDao.deleteNodesByIds(idsToDelete)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             idsToDelete.size
         }
     }
@@ -890,7 +907,7 @@ class MindFlowRepository(
             }
             if (allIdsToDelete.isNotEmpty()) {
                 nodeDao.deleteNodesByIds(allIdsToDelete.toList())
-                mapDao.touchMap(mapId, System.currentTimeMillis())
+                touchMapAndNotify(mapId)
             }
             DeleteBatchResult(deletedCount = allIdsToDelete.size, rootSkipped = rootSkipped)
         }
@@ -939,7 +956,7 @@ class MindFlowRepository(
                 }
             }
             nodeDao.updateNodes(updatedList)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             true
         }
     }
@@ -974,7 +991,7 @@ class MindFlowRepository(
                     }
                 }
             nodeDao.updateNodes(updatedList)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             true
         }
     }
@@ -996,7 +1013,7 @@ class MindFlowRepository(
             val item = siblings.removeAt(index)
             siblings.add(targetIndex, item)
             nodeDao.updateNodes(siblings.mapIndexed { i, sib -> sib.copy(orderIndex = i) })
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             true
         }
     }
@@ -1293,7 +1310,7 @@ class MindFlowRepository(
             val allNodesAfter = nodeDao.getNodesForMap(mapId)
             val arranged = TreeLayoutEngine.arrange(allNodesAfter, layoutType)
             nodeDao.updateNodes(arranged)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
 
             BranchImportResult(
                 branchRootNodeId = branchRootId,
@@ -1413,7 +1430,7 @@ class MindFlowRepository(
             }
             if (updated.isNotEmpty()) {
                 nodeDao.updateNodes(updated)
-                mapDao.touchMap(mapId, System.currentTimeMillis())
+                touchMapAndNotify(mapId)
             }
             updated.size
         }
@@ -1461,7 +1478,7 @@ class MindFlowRepository(
             val after = nodeDao.getNodesForMap(mapId)
             val arranged = TreeLayoutEngine.arrange(after, layoutType, measuredSizesDp)
             nodeDao.updateNodes(arranged)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             topMovable.size
         }
     }
@@ -1548,7 +1565,7 @@ class MindFlowRepository(
             val after = nodeDao.getNodesForMap(mapId)
             val arranged = TreeLayoutEngine.arrange(after, layoutType, measuredSizesDp)
             nodeDao.updateNodes(arranged)
-            mapDao.touchMap(mapId, System.currentTimeMillis())
+            touchMapAndNotify(mapId)
             newTopIds
         }
     }

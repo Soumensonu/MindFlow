@@ -20,6 +20,7 @@ import com.example.data.security.AppLockManager
 import com.example.data.security.DriveBackupConfigStorage
 import com.example.domain.backup.MapSafetySnapshotStorage
 import com.example.domain.backup.MindFlowBackupManager
+import com.example.domain.backup.MindFlowSyncEngine
 import com.example.ui.canvas.CanvasScreen
 import com.example.ui.dashboard.DashboardScreen
 import com.example.ui.importexport.AiImportHubScreen
@@ -67,6 +68,7 @@ fun MindFlowNavGraph(
     geminiClient: GeminiApiClient,
     driveBackupConfigStorage: DriveBackupConfigStorage,
     driveBackupClient: GoogleDriveBackupClient,
+    syncEngine: MindFlowSyncEngine,
     safetySnapshotStorage: MapSafetySnapshotStorage? = null,
     pendingDeepLink: Pair<Long, Long>? = null,
     onConsumeDeepLink: () -> Unit = {},
@@ -112,6 +114,7 @@ fun MindFlowNavGraph(
                 geminiClient = geminiClient,
                 driveBackupConfigStorage = driveBackupConfigStorage,
                 driveBackupClient = driveBackupClient,
+                syncEngine = syncEngine,
                 pendingQuickCreate = pendingQuickCreate,
                 onConsumeQuickCreate = onConsumeQuickCreate,
                 onOpenMap = { mapId ->

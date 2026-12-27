@@ -19,6 +19,14 @@ android {
     versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
     versionName = (project.findProperty("appVersionName") as String?) ?: "1.0.0"
 
+    val oauthWebClientId = (
+      (project.findProperty("GOOGLE_OAUTH_WEB_CLIENT_ID") as String?)
+        ?: System.getenv("GOOGLE_OAUTH_WEB_CLIENT_ID")
+        ?: ""
+      ).trim().replace("\"", "\\\"")
+    buildConfigField("String", "GOOGLE_OAUTH_WEB_CLIENT_ID", "\"$oauthWebClientId\"")
+    resValue("string", "google_oauth_web_client_id", oauthWebClientId)
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -63,6 +71,7 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+    resValues = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
@@ -119,6 +128,7 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
+  implementation(libs.play.services.auth)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

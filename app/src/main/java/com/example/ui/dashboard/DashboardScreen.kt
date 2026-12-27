@@ -98,6 +98,7 @@ import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
 import com.example.data.security.DriveBackupConfigStorage
 import com.example.domain.backup.MindFlowBackupManager
+import com.example.domain.backup.MindFlowSyncEngine
 import com.example.domain.content.LatexMathHelper
 import com.example.ui.canvas.AiGenerateMapDialog
 import com.example.ui.settings.SettingsScreen
@@ -122,6 +123,7 @@ fun DashboardScreen(
     geminiClient: GeminiApiClient,
     driveBackupConfigStorage: DriveBackupConfigStorage,
     driveBackupClient: GoogleDriveBackupClient,
+    syncEngine: MindFlowSyncEngine,
     pendingQuickCreate: Boolean = false,
     onConsumeQuickCreate: () -> Unit = {},
     onOpenMap: (Long) -> Unit,
@@ -308,6 +310,7 @@ fun DashboardScreen(
                     geminiClient = geminiClient,
                     driveBackupConfigStorage = driveBackupConfigStorage,
                     driveBackupClient = driveBackupClient,
+                    syncEngine = syncEngine,
                     onShowMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     },

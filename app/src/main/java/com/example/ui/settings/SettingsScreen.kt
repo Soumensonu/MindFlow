@@ -107,6 +107,7 @@ import com.example.data.security.DriveBackupConfigStorage
 import com.example.domain.backup.BackupPreview
 import com.example.domain.backup.BackupRestoreMode
 import com.example.domain.backup.MindFlowBackupManager
+import com.example.domain.backup.MindFlowSyncEngine
 import com.example.widget.MindFlowWidgetProvider
 import com.example.domain.layout.MapLayoutType
 import com.example.ui.security.SetupPinDialog
@@ -129,6 +130,7 @@ fun SettingsScreen(
     geminiClient: GeminiApiClient,
     driveBackupConfigStorage: DriveBackupConfigStorage,
     driveBackupClient: GoogleDriveBackupClient,
+    syncEngine: MindFlowSyncEngine,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -159,6 +161,7 @@ fun SettingsScreen(
     var modelsLoadError by remember { mutableStateOf<String?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var expandBackupSetupSignal by remember { mutableStateOf(0) }
 
     suspend fun refreshStorageStats() {
         storageStats = imageStorage.getStorageStats()
@@ -233,6 +236,18 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(horizontal = 2.dp),
+            )
+
+            // =================================================================
+            // 0. Google Account & Cloud Sync Status Card
+            // =================================================================
+            GoogleAccountCard(
+                configStorage = driveBackupConfigStorage,
+                driveClient = driveBackupClient,
+                syncEngine = syncEngine,
+                parentBusy = isBusy,
+                onOpenBackupConfig = { expandBackupSetupSignal += 1 },
+                onShowMessage = onShowMessage,
             )
 
             // =================================================================
@@ -619,7 +634,9 @@ fun SettingsScreen(
                 configStorage = driveBackupConfigStorage,
                 driveClient = driveBackupClient,
                 backupManager = backupManager,
+                syncEngine = syncEngine,
                 parentBusy = isBusy,
+                expandSetupSignal = expandBackupSetupSignal,
                 onBackupDownloaded = { preview -> pendingRestorePreview = preview },
                 onShowMessage = onShowMessage,
             )

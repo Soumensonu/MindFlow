@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
                                 geminiClient = container.geminiApiClient,
                                 driveBackupConfigStorage = container.driveBackupConfigStorage,
                                 driveBackupClient = container.driveBackupClient,
+                                syncEngine = container.syncEngine,
                                 safetySnapshotStorage = container.safetySnapshotStorage,
                                 pendingDeepLink = pendingDeepLink,
                                 onConsumeDeepLink = { deepLinkFlow.value = null },

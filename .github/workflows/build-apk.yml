@@ -81,6 +81,11 @@ jobs:
               echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}"
             } >> "$GITHUB_ENV"
             echo "Using repository release keystore secret."
+            echo "========================================================"
+            echo "Release Signing Certificate Fingerprints (for Google Cloud Console):"
+            keytool -list -v -keystore "$KEYSTORE_FILE" -alias upload -storepass "$SECRET_STORE_PASSWORD" 2>/dev/null \
+              | grep -E "SHA1:|SHA256:" || echo "Note: Could not read SHA fingerprints for alias 'upload'."
+            echo "========================================================"
           else
             echo "::warning::KEYSTORE_BASE64 or STORE/KEYSTORE_PASSWORD secret not set. Generating a temporary ephemeral signing key so the APK still builds cleanly (configure secrets for consistent OTA updates)."
             TEMP_PASS=$(openssl rand -hex 16)
@@ -108,10 +113,12 @@ jobs:
         env:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          GOOGLE_OAUTH_WEB_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_WEB_CLIENT_ID || '' }}
         run: |
           ./gradlew assembleRelease \
             -PappVersionCode="${VERSION_CODE}" \
             -PappVersionName="${VERSION_NAME}" \
+            -PGOOGLE_OAUTH_WEB_CLIENT_ID="${GOOGLE_OAUTH_WEB_CLIENT_ID}" \
             --no-daemon
 
       - name: Rename Release APK

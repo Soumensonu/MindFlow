@@ -1,6 +1,9 @@
 package com.example.ui.settings
 
 import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,10 +20,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -32,9 +38,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,16 +53,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.network.DriveAuthOutcome
 import com.example.data.network.DriveBackupResult
 import com.example.data.network.GoogleDriveBackupClient
 import com.example.data.security.DriveBackupConfigStorage
+import com.example.data.security.OAuthClientIdSource
 import com.example.domain.backup.BackupPreview
 import com.example.domain.backup.MindFlowBackupManager
+import com.example.domain.backup.MindFlowSyncEngine
 import com.example.ui.theme.MindFlowTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -70,7 +83,9 @@ fun GoogleDriveBackupSection(
     configStorage: DriveBackupConfigStorage,
     driveClient: GoogleDriveBackupClient,
     backupManager: MindFlowBackupManager,
+    syncEngine: MindFlowSyncEngine,
     parentBusy: Boolean,
+    expandSetupSignal: Int = 0,
     onBackupDownloaded: (BackupPreview) -> Unit,
     onShowMessage: (String) -> Unit,
 ) {
@@ -79,10 +94,19 @@ fun GoogleDriveBackupSection(
     val scope = rememberCoroutineScope()
     val extras = MindFlowTheme.extras
 
-    val connectedEmail by configStorage.connectedEmailFlow.collectAsStateWithLifecycle()
+    val account by configStorage.accountFlow.collectAsStateWithLifecycle()
     val savedClientId by configStorage.oauthClientIdFlow.collectAsStateWithLifecycle()
     val lastSyncMs by configStorage.lastSyncMsFlow.collectAsStateWithLifecycle()
+    val lastSyncSummary by configStorage.lastSyncSummaryFlow.collectAsStateWithLifecycle()
     val hasToken by configStorage.hasAccessTokenFlow.collectAsStateWithLifecycle()
+    val driveScopeGranted by configStorage.driveScopeGrantedFlow.collectAsStateWithLifecycle()
+    val autoSyncOnLaunch by configStorage.autoSyncOnLaunchFlow.collectAsStateWithLifecycle()
+    val autoSyncAfterEdits by configStorage.autoSyncAfterEditsFlow.collectAsStateWithLifecycle()
+    val isSyncing by syncEngine.isSyncing.collectAsStateWithLifecycle()
+
+    val diagnostics = remember(savedClientId, account.email, hasToken, driveScopeGranted) {
+        driveClient.diagnoseConfiguration()
+    }
 
     var showSetup by remember { mutableStateOf(false) }
     var clientIdDraft by remember(savedClientId) { mutableStateOf(savedClientId) }
@@ -90,8 +114,53 @@ fun GoogleDriveBackupSection(
     var showToken by remember { mutableStateOf(false) }
     var isWorking by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var pendingRetrySync by remember { mutableStateOf(false) }
 
-    val busy = parentBusy || isWorking
+    LaunchedEffect(expandSetupSignal) {
+        if (expandSetupSignal > 0) showSetup = true
+    }
+
+    val consentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val retrySync = pendingRetrySync
+        pendingRetrySync = false
+        when (val outcome = driveClient.handleAuthorizationResult(result.data)) {
+            is DriveBackupResult.Success -> {
+                statusNotice = null
+                onShowMessage(context.getString(R.string.google_account_drive_granted_toast))
+                if (retrySync) {
+                    scope.launch {
+                        handleSyncOutcome(
+                            outcome = syncEngine.syncNow(silent = false),
+                            context = context,
+                            onShowMessage = onShowMessage,
+                            onErrorNotice = { statusNotice = it },
+                            onLaunchResolution = {},
+                        )
+                    }
+                }
+            }
+            is DriveBackupResult.Error -> {
+                statusNotice = outcome.message
+                onShowMessage(outcome.message)
+            }
+        }
+    }
+
+    val busy = parentBusy || isWorking || isSyncing
+
+    fun launchConsent(pendingIntent: android.app.PendingIntent, retrySync: Boolean) {
+        pendingRetrySync = retrySync
+        try {
+            consentLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+        } catch (ex: Exception) {
+            pendingRetrySync = false
+            val msg = ex.message ?: context.getString(R.string.google_account_consent_launch_failed)
+            statusNotice = msg
+            onShowMessage(msg)
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -156,9 +225,9 @@ fun GoogleDriveBackupSection(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.PersonOutline,
+                        imageVector = if (driveScopeGranted || hasToken) Icons.Outlined.VerifiedUser else Icons.Outlined.PersonOutline,
                         contentDescription = null,
-                        tint = if (connectedEmail.isNotBlank() || hasToken) {
+                        tint = if (account.isSignedIn || hasToken) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -169,12 +238,14 @@ fun GoogleDriveBackupSection(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = when {
-                                connectedEmail.isNotBlank() -> connectedEmail
+                                account.email.isNotBlank() -> account.email
                                 hasToken -> stringResource(R.string.drive_backup_token_ready)
                                 else -> stringResource(R.string.drive_backup_not_connected)
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         val syncText = if (lastSyncMs > 0L) {
                             val formatted = SimpleDateFormat("MMM d, yyyy • HH:mm", Locale.getDefault())
@@ -188,8 +259,17 @@ fun GoogleDriveBackupSection(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (lastSyncSummary.isNotBlank()) {
+                            Text(
+                                text = lastSyncSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    if (connectedEmail.isNotBlank() || hasToken) {
+                    if (account.isSignedIn || hasToken) {
                         IconButton(
                             onClick = {
                                 scope.launch {
@@ -210,6 +290,99 @@ fun GoogleDriveBackupSection(
                             )
                         }
                     }
+                }
+            }
+
+            // Primary multi-device Sync Now button
+            Button(
+                onClick = {
+                    scope.launch {
+                        statusNotice = null
+                        handleSyncOutcome(
+                            outcome = syncEngine.syncNow(silent = false),
+                            context = context,
+                            onShowMessage = onShowMessage,
+                            onErrorNotice = { statusNotice = it },
+                            onLaunchResolution = { pendingIntent ->
+                                launchConsent(pendingIntent, retrySync = true)
+                            },
+                        )
+                    }
+                },
+                enabled = !busy,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("drive_backup_sync_now_button"),
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.sync_in_progress))
+                } else {
+                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.sync_now_action))
+                }
+            }
+
+            // Auto-sync toggles
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = stringResource(R.string.sync_auto_launch_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.sync_auto_launch_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = autoSyncOnLaunch,
+                        onCheckedChange = { configStorage.setAutoSyncOnLaunchEnabled(it) },
+                        modifier = Modifier.testTag("sync_auto_launch_switch"),
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = stringResource(R.string.sync_auto_edits_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.sync_auto_edits_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = autoSyncAfterEdits,
+                        onCheckedChange = { configStorage.setAutoSyncAfterEditsEnabled(it) },
+                        modifier = Modifier.testTag("sync_auto_edits_switch"),
+                    )
                 }
             }
 
@@ -242,7 +415,7 @@ fun GoogleDriveBackupSection(
                 }
             }
 
-            // Optional OAuth setup drawer
+            // Optional OAuth setup & diagnostics drawer
             if (showSetup) {
                 HorizontalDivider(color = extras.subtleBorder)
                 Text(
@@ -250,6 +423,83 @@ fun GoogleDriveBackupSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                // Diagnostics summary box
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sync_diagnostics_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val sourceLabel = when (diagnostics.oauthClientIdSource) {
+                            OAuthClientIdSource.BUILD_CONFIG -> stringResource(R.string.oauth_badge_build_config)
+                            OAuthClientIdSource.IN_APP -> stringResource(R.string.oauth_badge_in_app)
+                            OAuthClientIdSource.MISSING -> stringResource(R.string.oauth_badge_missing)
+                        }
+                        Text(
+                            text = stringResource(R.string.sync_diagnostics_source, sourceLabel),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = stringResource(R.string.sync_diagnostics_package, diagnostics.packageName),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.sync_diagnostics_drive_scope,
+                                stringResource(
+                                    if (driveScopeGranted || hasToken) {
+                                        R.string.drive_scope_badge_connected
+                                    } else {
+                                        R.string.drive_scope_badge_needed
+                                    }
+                                ),
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (diagnostics.sha1Fingerprint.isNotBlank()) {
+                            Text(
+                                text = diagnostics.sha1Fingerprint,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            TextButton(
+                                onClick = {
+                                    copyTextToClipboard(
+                                        context = context,
+                                        label = "MindFlow SHA-1",
+                                        value = diagnostics.sha1Fingerprint,
+                                        onShowMessage = onShowMessage,
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_copy_sha1))
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = clientIdDraft,
                     onValueChange = { clientIdDraft = it },
@@ -317,8 +567,8 @@ fun GoogleDriveBackupSection(
                 }
             }
 
-            // Primary actions
-            if (connectedEmail.isBlank()) {
+            // Secondary actions: manual Sign In / Grant Drive / Snapshot Upload / Snapshot Restore
+            if (!account.isSignedIn) {
                 OutlinedButton(
                     onClick = {
                         val hostActivity = activity
@@ -331,9 +581,21 @@ fun GoogleDriveBackupSection(
                             statusNotice = null
                             when (val result = driveClient.signInWithGoogle(hostActivity)) {
                                 is DriveBackupResult.Success -> {
+                                    val label = result.data.displayName.ifBlank { result.data.email }
                                     onShowMessage(
-                                        context.getString(R.string.drive_backup_connected_toast, result.data)
+                                        context.getString(R.string.drive_backup_connected_toast, label)
                                     )
+                                    when (val auth = driveClient.authorizeDriveScope(silentOnly = false)) {
+                                        is DriveAuthOutcome.Authorized -> {
+                                            onShowMessage(context.getString(R.string.google_account_drive_granted_toast))
+                                        }
+                                        is DriveAuthOutcome.ResolutionRequired -> {
+                                            launchConsent(auth.pendingIntent, retrySync = false)
+                                        }
+                                        is DriveAuthOutcome.Error -> {
+                                            statusNotice = auth.message
+                                        }
+                                    }
                                 }
                                 is DriveBackupResult.Error -> {
                                     statusNotice = result.message
@@ -366,7 +628,7 @@ fun GoogleDriveBackupSection(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(
+                OutlinedButton(
                     onClick = {
                         scope.launch {
                             isWorking = true
@@ -383,9 +645,14 @@ fun GoogleDriveBackupSection(
                                         onShowMessage(context.getString(R.string.drive_backup_upload_success))
                                     }
                                     is DriveBackupResult.Error -> {
-                                        statusNotice = result.message
-                                        if (result.needsConfig) showSetup = true
-                                        onShowMessage(result.message)
+                                        val intent = result.resolutionIntent
+                                        if (intent != null) {
+                                            launchConsent(intent, retrySync = false)
+                                        } else {
+                                            statusNotice = result.message
+                                            if (result.needsConfig) showSetup = true
+                                            onShowMessage(result.message)
+                                        }
                                     }
                                 }
                             } catch (ex: Exception) {
@@ -431,9 +698,14 @@ fun GoogleDriveBackupSection(
                                         }
                                 }
                                 is DriveBackupResult.Error -> {
-                                    statusNotice = result.message
-                                    if (result.needsConfig) showSetup = true
-                                    onShowMessage(result.message)
+                                    val intent = result.resolutionIntent
+                                    if (intent != null) {
+                                        launchConsent(intent, retrySync = false)
+                                    } else {
+                                        statusNotice = result.message
+                                        if (result.needsConfig) showSetup = true
+                                        onShowMessage(result.message)
+                                    }
                                 }
                             }
                             isWorking = false
