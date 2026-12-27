@@ -288,6 +288,7 @@ fun DashboardScreen(
                     backupManager = backupManager,
                     appLockManager = appLockManager,
                     aiConfigStorage = aiConfigStorage,
+                    geminiClient = geminiClient,
                     onShowMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     },

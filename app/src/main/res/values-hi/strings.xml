@@ -131,6 +131,12 @@
     <string name="action_clear_key">कुंजी हटाएँ</string>
     <string name="settings_ai_model_label">Gemini मॉडल</string>
     <string name="settings_ai_model_custom">कस्टम मॉडल ID</string>
+    <string name="settings_ai_load_models">सभी मॉडल लोड करें</string>
+    <string name="settings_ai_loading_models">लोड हो रहा है…</string>
+    <string name="settings_ai_models_dropdown_label">उपलब्ध मॉडल (%1$d)</string>
+    <string name="settings_ai_models_loaded_toast">%1$d Gemini मॉडल लोड हुए</string>
+    <string name="settings_ai_model_saved_toast">मॉडल सहेजा गया: %1$s</string>
+    <string name="settings_ai_model_empty_error">एक मान्य मॉडल ID दर्ज करें या चुनें।</string>
     <string name="settings_check_updates">अपडेट जाँचें</string>
     <string name="settings_check_updates_desc">GitHub Releases जाँचता है (Soumensonu/MindFlow)</string>
     <string name="update_checking">अपडेट खोजे जा रहे हैं…</string>

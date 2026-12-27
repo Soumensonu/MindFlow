@@ -81,10 +81,10 @@ class AiConfigStorage(context: Context) {
     }
 
     fun getModel(): String =
-        prefs.getString(KEY_MODEL, DEFAULT_MODEL)?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
+        prefs.getString(KEY_MODEL, DEFAULT_MODEL)?.trim().orEmpty()
 
     fun setModel(model: String) {
-        val clean = model.trim().ifEmpty { DEFAULT_MODEL }
+        val clean = model.trim().removePrefix("models/").trim()
         prefs.edit().putString(KEY_MODEL, clean).apply()
         _modelFlow.value = clean
     }

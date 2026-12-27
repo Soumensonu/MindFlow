@@ -45,10 +45,17 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -76,6 +83,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import com.example.BuildConfig
@@ -83,6 +91,9 @@ import com.example.R
 import com.example.data.local.NodeShape
 import com.example.data.media.ImageAttachmentStorage
 import com.example.data.network.AppReleaseInfo
+import com.example.data.network.GeminiApiClient
+import com.example.data.network.GeminiModelInfo
+import com.example.data.network.GeminiResult
 import com.example.data.network.GitHubUpdateChecker
 import com.example.data.network.UpdateCheckResult
 import com.example.data.preferences.AppLanguage
@@ -104,6 +115,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     repository: MindFlowRepository,
@@ -111,6 +123,7 @@ fun SettingsScreen(
     backupManager: MindFlowBackupManager,
     appLockManager: AppLockManager,
     aiConfigStorage: AiConfigStorage,
+    geminiClient: GeminiApiClient,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -135,6 +148,10 @@ fun SettingsScreen(
     var apiKeyDraft by remember { mutableStateOf("") }
     var showApiKey by remember { mutableStateOf(false) }
     var modelDraft by remember(savedModel) { mutableStateOf(savedModel) }
+    var availableModels by remember { mutableStateOf<List<GeminiModelInfo>>(emptyList()) }
+    var loadingModels by remember { mutableStateOf(false) }
+    var modelsMenuExpanded by remember { mutableStateOf(false) }
+    var modelsLoadError by remember { mutableStateOf<String?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
 
@@ -659,11 +676,177 @@ fun SettingsScreen(
 
                 HorizontalDivider(color = extras.subtleBorder)
 
-                Text(
-                    text = stringResource(R.string.settings_ai_model_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_ai_model_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val effectiveKey = apiKeyDraft.trim().ifEmpty { aiConfigStorage.getApiKey() }
+                            scope.launch {
+                                loadingModels = true
+                                modelsLoadError = null
+                                when (val result = geminiClient.fetchAvailableModels(effectiveKey)) {
+                                    is GeminiResult.Success -> {
+                                        availableModels = result.data
+                                        modelsMenuExpanded = true
+                                        onShowMessage(
+                                            context.getString(
+                                                R.string.settings_ai_models_loaded_toast,
+                                                result.data.size,
+                                            )
+                                        )
+                                    }
+                                    is GeminiResult.Error -> {
+                                        modelsLoadError = result.message
+                                        onShowMessage(result.message)
+                                    }
+                                }
+                                loadingModels = false
+                            }
+                        },
+                        enabled = !loadingModels,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_gemini_load_models"),
+                    ) {
+                        if (loadingModels) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.settings_ai_loading_models),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.settings_ai_load_models),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
+
+                modelsLoadError?.let { errorText ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = errorText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+
+                if (availableModels.isNotEmpty()) {
+                    ExposedDropdownMenuBox(
+                        expanded = modelsMenuExpanded,
+                        onExpandedChange = { modelsMenuExpanded = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        val currentDisplay = availableModels
+                            .firstOrNull { it.id == savedModel }
+                            ?.let { "${it.displayName} (${it.id})" }
+                            ?: savedModel
+                        OutlinedTextField(
+                            value = currentDisplay,
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string.settings_ai_models_dropdown_label,
+                                        availableModels.size,
+                                    )
+                                )
+                            },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = modelsMenuExpanded)
+                            },
+                            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                            modifier = Modifier
+                                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                                .testTag("settings_gemini_models_dropdown"),
+                        )
+                        ExposedDropdownMenu(
+                            expanded = modelsMenuExpanded,
+                            onDismissRequest = { modelsMenuExpanded = false },
+                            modifier = Modifier.heightIn(max = 320.dp),
+                        ) {
+                            availableModels.forEach { modelInfo ->
+                                val isSelected = modelInfo.id == savedModel
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = modelInfo.displayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                            )
+                                            Text(
+                                                text = modelInfo.id,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = FontFamily.Monospace,
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        modelDraft = modelInfo.id
+                                        aiConfigStorage.setModel(modelInfo.id)
+                                        modelsMenuExpanded = false
+                                        onShowMessage(
+                                            context.getString(
+                                                R.string.settings_ai_model_saved_toast,
+                                                modelInfo.id,
+                                            )
+                                        )
+                                    },
+                                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -676,6 +859,9 @@ fun SettingsScreen(
                             onClick = {
                                 modelDraft = preset
                                 aiConfigStorage.setModel(preset)
+                                onShowMessage(
+                                    context.getString(R.string.settings_ai_model_saved_toast, preset)
+                                )
                             },
                             label = { Text(preset) },
                         )
@@ -691,14 +877,26 @@ fun SettingsScreen(
                         onValueChange = { modelDraft = it },
                         label = { Text(stringResource(R.string.settings_ai_model_custom)) },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_gemini_model_input"),
                     )
                     OutlinedButton(
                         onClick = {
-                            aiConfigStorage.setModel(modelDraft)
-                            onShowMessage("AI model updated.")
+                            val trimmed = modelDraft.trim().removePrefix("models/").trim()
+                            if (trimmed.isEmpty()) {
+                                onShowMessage(context.getString(R.string.settings_ai_model_empty_error))
+                            } else {
+                                modelDraft = trimmed
+                                aiConfigStorage.setModel(trimmed)
+                                onShowMessage(
+                                    context.getString(R.string.settings_ai_model_saved_toast, trimmed)
+                                )
+                            }
                         },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_gemini_model_save"),
                     ) {
                         Text(stringResource(R.string.action_save))
                     }
