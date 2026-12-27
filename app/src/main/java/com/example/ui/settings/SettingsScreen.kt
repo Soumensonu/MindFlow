@@ -95,6 +95,7 @@ import com.example.data.network.GeminiApiClient
 import com.example.data.network.GeminiModelInfo
 import com.example.data.network.GeminiResult
 import com.example.data.network.GitHubUpdateChecker
+import com.example.data.network.GoogleDriveBackupClient
 import com.example.data.network.UpdateCheckResult
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.MindFlowSettings
@@ -102,9 +103,11 @@ import com.example.data.preferences.ThemeMode
 import com.example.data.repository.MindFlowRepository
 import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
+import com.example.data.security.DriveBackupConfigStorage
 import com.example.domain.backup.BackupPreview
 import com.example.domain.backup.BackupRestoreMode
 import com.example.domain.backup.MindFlowBackupManager
+import com.example.widget.MindFlowWidgetProvider
 import com.example.domain.layout.MapLayoutType
 import com.example.ui.security.SetupPinDialog
 import com.example.ui.theme.MindFlowTheme
@@ -124,6 +127,8 @@ fun SettingsScreen(
     appLockManager: AppLockManager,
     aiConfigStorage: AiConfigStorage,
     geminiClient: GeminiApiClient,
+    driveBackupConfigStorage: DriveBackupConfigStorage,
+    driveBackupClient: GoogleDriveBackupClient,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -608,6 +613,18 @@ fun SettingsScreen(
             }
 
             // =================================================================
+            // 3a. Optional Google Drive Cloud Backup & Restore
+            // =================================================================
+            GoogleDriveBackupSection(
+                configStorage = driveBackupConfigStorage,
+                driveClient = driveBackupClient,
+                backupManager = backupManager,
+                parentBusy = isBusy,
+                onBackupDownloaded = { preview -> pendingRestorePreview = preview },
+                onShowMessage = onShowMessage,
+            )
+
+            // =================================================================
             // 3b. AI Settings (Built-in Gemini API Key — Keystore AES-GCM)
             // =================================================================
             SettingsSectionCard(
@@ -1058,6 +1075,7 @@ fun SettingsScreen(
                                 isBusy = true
                                 try {
                                     val summary = backupManager.restoreBackup(p, BackupRestoreMode.MERGE)
+                                    MindFlowWidgetProvider.requestRefresh(context)
                                     refreshStorageStats()
                                     onShowMessage("Merged ${summary.mapCount} map(s) and ${summary.imageCount} photo(s).")
                                 } catch (ex: Exception) {
@@ -1100,6 +1118,7 @@ fun SettingsScreen(
                                 isBusy = true
                                 try {
                                     val summary = backupManager.restoreBackup(p, BackupRestoreMode.REPLACE_ALL)
+                                    MindFlowWidgetProvider.requestRefresh(context)
                                     refreshStorageStats()
                                     onShowMessage("Restored ${summary.mapCount} map(s) and ${summary.imageCount} photo(s).")
                                 } catch (ex: Exception) {

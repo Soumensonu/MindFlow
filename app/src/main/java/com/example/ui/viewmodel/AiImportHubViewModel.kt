@@ -8,6 +8,7 @@ import com.example.domain.ai.JsonValidationResult
 import com.example.domain.ai.MindFlowJsonCodec
 import com.example.domain.ai.MindFlowPromptBuilder
 import com.example.domain.ai.ParsedMindMapDocument
+import com.example.domain.export.MindMapXmlCodec
 import com.example.domain.layout.MapLayoutType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -107,7 +108,11 @@ class AiImportHubViewModel(
                     }
                     _uiState.update { it.copy(isValidating = true) }
                     val result = withContext(Dispatchers.Default) {
-                        MindFlowJsonCodec.parseAndValidate(raw)
+                        if (MindMapXmlCodec.looksLikeXml(raw)) {
+                            MindMapXmlCodec.parseAuto(raw)
+                        } else {
+                            MindFlowJsonCodec.parseAndValidate(raw)
+                        }
                     }
                     _uiState.update { current ->
                         if (result is JsonValidationResult.Valid) {
@@ -178,7 +183,7 @@ class AiImportHubViewModel(
     ) {
         val state = _uiState.value
         val doc = state.validDocument ?: run {
-            _events.tryEmit(AiImportEvent.ShowMessage("Please fix JSON errors before importing."))
+            _events.tryEmit(AiImportEvent.ShowMessage("Please fix format errors before importing."))
             return
         }
         if (state.isImporting) return

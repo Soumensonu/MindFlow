@@ -11,10 +11,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.media.ImageAttachmentStorage
+import com.example.data.media.VoiceNoteStorage
 import com.example.data.network.GeminiApiClient
+import com.example.data.network.GoogleDriveBackupClient
 import com.example.data.repository.MindFlowRepository
 import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
+import com.example.data.security.DriveBackupConfigStorage
+import com.example.domain.backup.MapSafetySnapshotStorage
 import com.example.domain.backup.MindFlowBackupManager
 import com.example.ui.canvas.CanvasScreen
 import com.example.ui.dashboard.DashboardScreen
@@ -56,12 +60,18 @@ object MindFlowRoutes {
 fun MindFlowNavGraph(
     repository: MindFlowRepository,
     imageStorage: ImageAttachmentStorage,
+    voiceNoteStorage: VoiceNoteStorage,
     backupManager: MindFlowBackupManager,
     appLockManager: AppLockManager,
     aiConfigStorage: AiConfigStorage,
     geminiClient: GeminiApiClient,
+    driveBackupConfigStorage: DriveBackupConfigStorage,
+    driveBackupClient: GoogleDriveBackupClient,
+    safetySnapshotStorage: MapSafetySnapshotStorage? = null,
     pendingDeepLink: Pair<Long, Long>? = null,
     onConsumeDeepLink: () -> Unit = {},
+    pendingQuickCreate: Boolean = false,
+    onConsumeQuickCreate: () -> Unit = {},
 ) {
     val navController = rememberNavController()
 
@@ -76,6 +86,12 @@ fun MindFlowNavGraph(
             launchSingleTop = true
         }
         onConsumeDeepLink()
+    }
+
+    LaunchedEffect(pendingQuickCreate) {
+        if (pendingQuickCreate) {
+            navController.popBackStack(MindFlowRoutes.DASHBOARD, inclusive = false)
+        }
     }
 
     NavHost(
@@ -94,8 +110,17 @@ fun MindFlowNavGraph(
                 appLockManager = appLockManager,
                 aiConfigStorage = aiConfigStorage,
                 geminiClient = geminiClient,
+                driveBackupConfigStorage = driveBackupConfigStorage,
+                driveBackupClient = driveBackupClient,
+                pendingQuickCreate = pendingQuickCreate,
+                onConsumeQuickCreate = onConsumeQuickCreate,
                 onOpenMap = { mapId ->
                     navController.navigate(MindFlowRoutes.canvasRoute(mapId)) {
+                        launchSingleTop = true
+                    }
+                },
+                onOpenMapNode = { mapId, nodeId ->
+                    navController.navigate(MindFlowRoutes.canvasRoute(mapId, focusNodeId = nodeId)) {
                         launchSingleTop = true
                     }
                 },
@@ -123,11 +148,12 @@ fun MindFlowNavGraph(
             val rawFocus = backStackEntry.arguments?.getLong(MindFlowRoutes.ARG_FOCUS_NODE_ID) ?: -1L
             val canvasViewModel: CanvasViewModel = viewModel(
                 key = "canvas_$mapId",
-                factory = CanvasViewModelFactory(mapId, repository),
+                factory = CanvasViewModelFactory(mapId, repository, safetySnapshotStorage),
             )
             CanvasScreen(
                 viewModel = canvasViewModel,
                 imageStorage = imageStorage,
+                voiceNoteStorage = voiceNoteStorage,
                 geminiClient = geminiClient,
                 initialFocusNodeId = rawFocus.takeIf { it > 0L },
                 onBack = { navController.popBackStack() },
@@ -205,7 +231,7 @@ fun MindFlowNavGraph(
                 viewModel(
                     viewModelStoreOwner = sourceCanvasEntry,
                     key = "canvas_$sourceMapId",
-                    factory = CanvasViewModelFactory(sourceMapId, repository),
+                    factory = CanvasViewModelFactory(sourceMapId, repository, safetySnapshotStorage),
                 )
             } else {
                 null

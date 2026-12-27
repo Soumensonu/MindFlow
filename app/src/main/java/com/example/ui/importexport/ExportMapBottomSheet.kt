@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +81,8 @@ enum class ExportFormat(
     PDF("PDF", "pdf", "application/pdf"),
     MARKDOWN("Markdown", "md", "text/markdown"),
     JSON("JSON", "json", "application/json"),
+    OPML("OPML 2.0", "opml", "text/xml"),
+    FREEMIND("FreeMind (.mm)", "mm", "application/x-freemind"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -93,6 +96,8 @@ fun ExportMapBottomSheet(
     includeDotGrid: Boolean,
     loadExportJson: suspend () -> String?,
     loadExportMarkdown: suspend () -> String?,
+    loadExportOpml: suspend () -> String?,
+    loadExportFreeMind: suspend () -> String?,
     onFeedback: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -114,6 +119,8 @@ fun ExportMapBottomSheet(
     val copiedMdMsg = stringResource(R.string.export_md_copied)
     val savedGenericMsg = stringResource(R.string.export_saved_generic)
 
+    val copiedXmlMsg = stringResource(R.string.export_xml_copied)
+
     LaunchedEffect(selectedFormat) {
         when (selectedFormat) {
             ExportFormat.MARKDOWN -> {
@@ -124,6 +131,16 @@ fun ExportMapBottomSheet(
             ExportFormat.JSON -> {
                 loadingPreview = true
                 previewText = loadExportJson()
+                loadingPreview = false
+            }
+            ExportFormat.OPML -> {
+                loadingPreview = true
+                previewText = loadExportOpml()
+                loadingPreview = false
+            }
+            ExportFormat.FREEMIND -> {
+                loadingPreview = true
+                previewText = loadExportFreeMind()
                 loadingPreview = false
             }
             else -> {
@@ -182,6 +199,14 @@ fun ExportMapBottomSheet(
                         val content = loadExportJson() ?: return@launch
                         writeTextToUriSafely(context, uri, content)
                     }
+                    ExportFormat.OPML -> {
+                        val content = loadExportOpml() ?: return@launch
+                        writeTextToUriSafely(context, uri, content)
+                    }
+                    ExportFormat.FREEMIND -> {
+                        val content = loadExportFreeMind() ?: return@launch
+                        writeTextToUriSafely(context, uri, content)
+                    }
                     ExportFormat.PNG, ExportFormat.JPG, ExportFormat.PDF -> {
                         val file = generateBinaryExportFile(fmt) ?: return@launch
                         copyFileToUriSafely(context, file, uri)
@@ -238,6 +263,7 @@ fun ExportMapBottomSheet(
                                 ExportFormat.PDF -> Icons.Outlined.PictureAsPdf
                                 ExportFormat.MARKDOWN -> Icons.Outlined.Description
                                 ExportFormat.JSON -> Icons.Outlined.DataObject
+                                ExportFormat.OPML, ExportFormat.FREEMIND -> Icons.Outlined.Code
                             }
                             Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
@@ -351,7 +377,13 @@ fun ExportMapBottomSheet(
                         onClick = {
                             val content = previewText ?: return@OutlinedButton
                             copyTextToClipboard(context, map.title, content)
-                            onFeedback(if (selectedFormat == ExportFormat.MARKDOWN) copiedMdMsg else copiedJsonMsg)
+                            onFeedback(
+                                when (selectedFormat) {
+                                    ExportFormat.MARKDOWN -> copiedMdMsg
+                                    ExportFormat.OPML, ExportFormat.FREEMIND -> copiedXmlMsg
+                                    else -> copiedJsonMsg
+                                }
+                            )
                             onDismiss()
                         },
                         enabled = !isWorking && !previewText.isNullOrBlank(),
@@ -382,6 +414,14 @@ fun ExportMapBottomSheet(
                                     ExportFormat.JSON -> {
                                         val json = loadExportJson() ?: return@launch
                                         MindMapExportRenderer.writeTextToCache(context, json, "${safeBaseName}.json")
+                                    }
+                                    ExportFormat.OPML -> {
+                                        val xml = loadExportOpml() ?: return@launch
+                                        MindMapExportRenderer.writeTextToCache(context, xml, "${safeBaseName}.opml")
+                                    }
+                                    ExportFormat.FREEMIND -> {
+                                        val mm = loadExportFreeMind() ?: return@launch
+                                        MindMapExportRenderer.writeTextToCache(context, mm, "${safeBaseName}.mm")
                                     }
                                 } ?: return@launch
                                 MindMapExportRenderer.shareFile(

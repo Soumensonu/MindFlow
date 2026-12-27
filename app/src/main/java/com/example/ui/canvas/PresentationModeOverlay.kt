@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material3.Button
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.NodeEntity
+import com.example.domain.content.LatexMathHelper
 import com.example.ui.theme.MindFlowTheme
 
 /**
@@ -83,7 +85,8 @@ fun PresentationModeTopBar(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = activeNode?.let {
-                        listOf(it.iconEmoji, it.text).filter { s -> s.isNotBlank() }.joinToString(" ")
+                        val cleanTitle = LatexMathHelper.toPlainDisplayString(it.text)
+                        listOf(it.iconEmoji, cleanTitle).filter { s -> s.isNotBlank() }.joinToString(" ")
                     } ?: stringResource(R.string.mode_presentation),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
@@ -132,6 +135,7 @@ fun PresentationModeBottomControls(
     slideCount: Int,
     activeNote: String?,
     onPrev: () -> Unit,
+    onFitAll: () -> Unit,
     onNext: () -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
@@ -157,7 +161,7 @@ fun PresentationModeBottomControls(
         ) {
             if (!activeNote.isNullOrBlank()) {
                 Text(
-                    text = activeNote.trim(),
+                    text = LatexMathHelper.toPlainDisplayString(activeNote.trim()),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -181,6 +185,18 @@ fun PresentationModeBottomControls(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(stringResource(R.string.action_prev))
+                }
+
+                IconButton(
+                    onClick = onFitAll,
+                    modifier = Modifier.testTag("presentation_fit_all_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CenterFocusStrong,
+                        contentDescription = stringResource(R.string.action_fit_screen),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
 
                 Button(

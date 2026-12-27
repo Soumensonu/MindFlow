@@ -23,6 +23,7 @@ import com.example.data.local.MindMapEntity
 import com.example.data.local.NodeEntity
 import com.example.data.local.NodeLinkEntity
 import com.example.data.local.NodeShape
+import com.example.domain.content.LatexMathHelper
 import com.example.domain.content.NodeProgress
 import com.example.domain.content.NodeTagsCodec
 import com.example.domain.layout.BezierAnchorHelper
@@ -211,19 +212,40 @@ object MindMapExportRenderer {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
+        val nodeBoundsPx = visibleNodes.map { node ->
+            val c = toScreen(node.posX, node.posY)
+            val sz = sizes.getValue(node.id)
+            val pad = 10f * pxPerDp
+            val hw = (sz.widthDp * pxPerDp) / 2f + pad
+            val hh = (sz.heightDp * pxPerDp) / 2f + pad
+            RectF(c.x - hw, c.y - hh, c.x + hw, c.y + hh)
+        }
+
         for (link in links) {
             val from = nodeById[link.fromNodeId] ?: continue
             val to = nodeById[link.toNodeId] ?: continue
-            val pStart = toScreen(from.posX, from.posY)
+            val pFromCenter = toScreen(from.posX, from.posY)
             val pTarget = toScreen(to.posX, to.posY)
-            val dx = pTarget.x - pStart.x
-            val dy = pTarget.y - pStart.y
+            val dx = pTarget.x - pFromCenter.x
+            val dy = pTarget.y - pFromCenter.y
             val dist = hypot(dx, dy).coerceAtLeast(1f)
             val nx = -dy / dist
             val ny = dx / dist
-            val arch = (dist * 0.18f).coerceIn(28f * pxPerDp, 110f * pxPerDp)
-            val cx = (pStart.x + pTarget.x) / 2f + nx * arch
-            val cy = (pStart.y + pTarget.y) / 2f + ny * arch
+            val arch = (dist * 0.22f).coerceIn(32f * pxPerDp, 120f * pxPerDp)
+            val cx = (pFromCenter.x + pTarget.x) / 2f + nx * arch
+            val cy = (pFromCenter.y + pTarget.y) / 2f + ny * arch
+
+            val fromSize = sizes.getValue(from.id)
+            val fRx = (fromSize.widthDp * pxPerDp) / 2f + 4f * pxPerDp
+            val fRy = (fromSize.heightDp * pxPerDp) / 2f + 4f * pxPerDp
+            val sx = cx - pFromCenter.x
+            val sy = cy - pFromCenter.y
+            val sLen = hypot(sx, sy).coerceAtLeast(1f)
+            val sux = sx / sLen
+            val suy = sy / sLen
+            val sHit = 1f / hypot(sux / fRx, suy / fRy).coerceAtLeast(0.001f)
+            val startX = pFromCenter.x + sux * sHit
+            val startY = pFromCenter.y + suy * sHit
 
             val toSize = sizes.getValue(to.id)
             val rx = (toSize.widthDp * pxPerDp) / 2f + 6f * pxPerDp
@@ -245,7 +267,7 @@ object MindMapExportRenderer {
                 LinkLineStyle.DOTTED -> DashPathEffect(floatArrayOf(3f * pxPerDp, 8f * pxPerDp), 0f)
             }
             val lPath = Path().apply {
-                moveTo(pStart.x, pStart.y)
+                moveTo(startX, startY)
                 quadTo(cx, cy, endX, endY)
             }
             canvas.drawPath(lPath, linkPaint)
@@ -263,22 +285,57 @@ object MindMapExportRenderer {
             canvas.drawPath(aPath, arrowPaint)
 
             if (link.label.isNotBlank()) {
-                val midX = 0.25f * pStart.x + 0.5f * cx + 0.25f * endX
-                val midY = 0.25f * pStart.y + 0.5f * cy + 0.25f * endY
                 pillTextPaint.color = linkColor
                 val tw = pillTextPaint.measureText(link.label)
                 val padX = 7f * pxPerDp
                 val padY = 4f * pxPerDp
+                val halfW = tw / 2f + padX
+                val halfH = 6f * pxPerDp + padY
+
+                val candidates = listOf(
+                    0.50f to 16f, 0.50f to -16f,
+                    0.50f to 30f, 0.50f to -30f,
+                    0.38f to 22f, 0.62f to 22f,
+                    0.38f to -22f, 0.62f to -22f,
+                    0.50f to 46f, 0.50f to -46f,
+                    0.50f to 0f,
+                )
+                var midX = 0.25f * startX + 0.5f * cx + 0.25f * endX
+                var midY = 0.25f * startY + 0.5f * cy + 0.25f * endY
+                var bestOverlap = Float.MAX_VALUE
+                for ((t, nOffDp) in candidates) {
+                    val u = 1f - t
+                    val bx = u * u * startX + 2f * u * t * cx + t * t * endX + nx * nOffDp * pxPerDp
+                    val by = u * u * startY + 2f * u * t * cy + t * t * endY + ny * nOffDp * pxPerDp
+                    val cand = RectF(bx - halfW, by - halfH, bx + halfW, by + halfH)
+                    var area = 0f
+                    for (nr in nodeBoundsPx) {
+                        val ox = (minOf(cand.right, nr.right) - maxOf(cand.left, nr.left)).coerceAtLeast(0f)
+                        val oy = (minOf(cand.bottom, nr.bottom) - maxOf(cand.top, nr.top)).coerceAtLeast(0f)
+                        area += ox * oy
+                    }
+                    if (area == 0f) {
+                        midX = bx
+                        midY = by
+                        break
+                    }
+                    if (area < bestOverlap) {
+                        bestOverlap = area
+                        midX = bx
+                        midY = by
+                    }
+                }
+
                 val rect = RectF(
-                    midX - tw / 2f - padX,
-                    midY - 8f * pxPerDp - padY,
-                    midX + tw / 2f + padX,
-                    midY + 4f * pxPerDp + padY,
+                    midX - halfW,
+                    midY - halfH,
+                    midX + halfW,
+                    midY + halfH,
                 )
                 canvas.drawRoundRect(rect, 8f * pxPerDp, 8f * pxPerDp, pillBgPaint)
                 pillBorderPaint.color = linkColor
                 canvas.drawRoundRect(rect, 8f * pxPerDp, 8f * pxPerDp, pillBorderPaint)
-                canvas.drawText(link.label, midX - tw / 2f, midY + 2f * pxPerDp, pillTextPaint)
+                canvas.drawText(link.label, midX - tw / 2f, midY + 3f * pxPerDp, pillTextPaint)
             }
         }
 
@@ -345,7 +402,7 @@ object MindMapExportRenderer {
 
             val displayText = buildString {
                 if (node.iconEmoji.isNotBlank()) append(node.iconEmoji.trim()).append(' ')
-                append(node.text)
+                append(LatexMathHelper.toPlainDisplayString(node.text))
             }
             textPaint.color = textInt
             textPaint.textSize = (if (node.isMainRoot) 14.5f else 12.5f) * pxPerDp
@@ -415,6 +472,66 @@ object MindMapExportRenderer {
                     dotBadgePaint.color = NodeTagsCodec.tagColor(t).toArgb()
                     canvas.drawCircle(dxDot, footerY, dotR, dotBadgePaint)
                     dxDot += gap
+                }
+            }
+
+            // Voice note (mic) & active reminder (bell) corner badges
+            val hasVoice = node.hasVoiceNote
+            val hasReminder = node.hasReminder
+            if (hasVoice || hasReminder) {
+                val badgeR = 7.5f * pxPerDp
+                var badgeCx = left + w - 4f * pxPerDp
+                val badgeCy = top + 3f * pxPerDp
+                val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = Color.WHITE
+                    strokeWidth = 1.25f * pxPerDp
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                val iconFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = Color.WHITE
+                }
+                if (hasReminder) {
+                    dotBadgePaint.color = Color.parseColor("#D97706")
+                    canvas.drawCircle(badgeCx, badgeCy, badgeR, dotBadgePaint)
+                    // Minimal bell vector glyph
+                    val bellPath = Path().apply {
+                        moveTo(badgeCx - 3f * pxPerDp, badgeCy + 1.8f * pxPerDp)
+                        lineTo(badgeCx - 2.3f * pxPerDp, badgeCy - 1.2f * pxPerDp)
+                        quadTo(badgeCx, badgeCy - 4.4f * pxPerDp, badgeCx + 2.3f * pxPerDp, badgeCy - 1.2f * pxPerDp)
+                        lineTo(badgeCx + 3f * pxPerDp, badgeCy + 1.8f * pxPerDp)
+                        close()
+                    }
+                    canvas.drawPath(bellPath, iconFill)
+                    canvas.drawCircle(badgeCx, badgeCy + 3.0f * pxPerDp, 1.0f * pxPerDp, iconFill)
+                    badgeCx -= (badgeR * 2f + 2f * pxPerDp)
+                }
+                if (hasVoice) {
+                    dotBadgePaint.color = Color.parseColor("#0D9488")
+                    canvas.drawCircle(badgeCx, badgeCy, badgeR, dotBadgePaint)
+                    // Minimal microphone capsule glyph
+                    val micRect = RectF(
+                        badgeCx - 1.6f * pxPerDp,
+                        badgeCy - 3.6f * pxPerDp,
+                        badgeCx + 1.6f * pxPerDp,
+                        badgeCy + 0.6f * pxPerDp,
+                    )
+                    canvas.drawRoundRect(micRect, 1.6f * pxPerDp, 1.6f * pxPerDp, iconFill)
+                    canvas.drawArc(
+                        RectF(
+                            badgeCx - 3.0f * pxPerDp,
+                            badgeCy - 1.4f * pxPerDp,
+                            badgeCx + 3.0f * pxPerDp,
+                            badgeCy + 2.2f * pxPerDp,
+                        ),
+                        0f,
+                        180f,
+                        false,
+                        iconPaint,
+                    )
+                    canvas.drawLine(badgeCx, badgeCy + 2.2f * pxPerDp, badgeCx, badgeCy + 3.8f * pxPerDp, iconPaint)
                 }
             }
 

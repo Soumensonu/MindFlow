@@ -4,11 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.FolderEntity
 import com.example.data.local.MindMapEntity
+import com.example.data.local.NodeEntity
 import com.example.data.repository.MindFlowRepository
 import com.example.data.repository.MindMapCardSummary
+import com.example.domain.content.NodeTagsCodec
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.templates.MindFlowTemplate
 import com.example.ui.dashboard.FolderFilter
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -16,6 +19,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -25,6 +31,13 @@ enum class DashboardTab {
     SETTINGS,
 }
 
+data class GlobalNodeSearchResult(
+    val map: MindMapEntity,
+    val node: NodeEntity,
+    val matchedInNote: Boolean,
+    val matchedTag: String?,
+)
+
 data class DashboardUiState(
     val selectedTab: DashboardTab = DashboardTab.MY_MAPS,
     val searchQuery: String = "",
@@ -32,12 +45,14 @@ data class DashboardUiState(
     val selectedFolderFilter: FolderFilter = FolderFilter.All,
     val pinnedMaps: List<MindMapCardSummary> = emptyList(),
     val otherMaps: List<MindMapCardSummary> = emptyList(),
+    val nodeSearchResults: List<GlobalNodeSearchResult> = emptyList(),
     val totalMapCount: Int = 0,
     val isDarkMode: Boolean = true,
     val isLoading: Boolean = true,
     val isCreatingFromTemplate: Boolean = false,
 )
 
+@OptIn(FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DashboardViewModel(
     private val repository: MindFlowRepository,
 ) : ViewModel() {
@@ -58,15 +73,27 @@ class DashboardViewModel(
         }
     }
 
+    private val matchedNodesFlow = _searchQuery
+        .debounce(180L)
+        .distinctUntilChanged()
+        .mapLatest { rawQuery ->
+            val trimmed = rawQuery.trim()
+            if (trimmed.isEmpty()) {
+                emptyList()
+            } else {
+                repository.searchNodesAcrossMaps(trimmed)
+            }
+        }
+
     val uiState: StateFlow<DashboardUiState> = combine(
         repository.observeMapSummaries(),
         combine(repository.observeFolders(), _folderFilter) { folders, filter -> folders to filter },
-        _searchQuery,
+        combine(_searchQuery, matchedNodesFlow) { query, nodes -> query to nodes },
         repository.darkModeEnabled,
         combine(_selectedTab, _isCreatingFromTemplate, _isSeedComplete) { tab, creating, seeded ->
             Triple(tab, creating, seeded)
         },
-    ) { summaries, (folders, folderFilter), query, isDark, (tab, creating, seedDone) ->
+    ) { summaries, (folders, folderFilter), (query, matchedNodes), isDark, (tab, creating, seedDone) ->
         val validFilter = when (folderFilter) {
             is FolderFilter.Folder -> if (folders.any { it.id == folderFilter.folderId }) folderFilter else FolderFilter.All
             else -> folderFilter
@@ -82,6 +109,25 @@ class DashboardViewModel(
         } else {
             folderFiltered.filter { it.map.title.contains(trimmed, ignoreCase = true) }
         }
+        val mapById = summaries.associateBy { it.map.id }
+        val nodeResults = if (trimmed.isEmpty()) {
+            emptyList()
+        } else {
+            val allowedMapIds = folderFiltered.map { it.map.id }.toSet()
+            matchedNodes.mapNotNull { node ->
+                val mapSummary = mapById[node.mapId] ?: return@mapNotNull null
+                if (validFilter !is FolderFilter.All && node.mapId !in allowedMapIds) return@mapNotNull null
+                val matchedTitle = node.text.contains(trimmed, ignoreCase = true)
+                val matchedNote = !matchedTitle && node.note.contains(trimmed, ignoreCase = true)
+                val matchedTag = NodeTagsCodec.decode(node.tagsJson).firstOrNull { it.contains(trimmed, ignoreCase = true) }
+                GlobalNodeSearchResult(
+                    map = mapSummary.map,
+                    node = node,
+                    matchedInNote = matchedNote,
+                    matchedTag = matchedTag,
+                )
+            }
+        }
         val (pinned, others) = filtered.partition { it.map.isPinned }
         DashboardUiState(
             selectedTab = tab,
@@ -90,6 +136,7 @@ class DashboardViewModel(
             selectedFolderFilter = validFilter,
             pinnedMaps = pinned,
             otherMaps = others,
+            nodeSearchResults = nodeResults,
             totalMapCount = summaries.size,
             isDarkMode = isDark,
             isLoading = !seedDone && summaries.isEmpty(),

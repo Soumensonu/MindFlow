@@ -64,6 +64,7 @@ data class ParsedMindMapDocument(
     val linkCount: Int,
     val maxDepth: Int,
     val wasSanitized: Boolean = false,
+    val sourceFormat: String = "JSON",
 )
 
 sealed interface JsonValidationResult {

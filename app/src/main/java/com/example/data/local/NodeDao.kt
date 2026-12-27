@@ -57,4 +57,16 @@ interface NodeDao {
 
     @Query("DELETE FROM nodes WHERE mapId = :mapId")
     suspend fun deleteAllNodesForMap(mapId: Long)
+
+    @Query(
+        """
+        SELECT * FROM nodes
+        WHERE LOWER(text) LIKE '%' || LOWER(:query) || '%'
+           OR LOWER(note) LIKE '%' || LOWER(:query) || '%'
+           OR LOWER(tagsJson) LIKE '%' || LOWER(:query) || '%'
+        ORDER BY mapId ASC, orderIndex ASC, id ASC
+        LIMIT 80
+        """
+    )
+    suspend fun searchNodesAcrossMaps(query: String): List<NodeEntity>
 }

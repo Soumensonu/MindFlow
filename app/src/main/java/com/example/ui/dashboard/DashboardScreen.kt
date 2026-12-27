@@ -91,16 +91,20 @@ import com.example.data.local.FolderEntity
 import com.example.data.local.MindMapEntity
 import com.example.data.media.ImageAttachmentStorage
 import com.example.data.network.GeminiApiClient
+import com.example.data.network.GoogleDriveBackupClient
 import com.example.data.repository.MindFlowRepository
 import com.example.data.repository.MindMapCardSummary
 import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
+import com.example.data.security.DriveBackupConfigStorage
 import com.example.domain.backup.MindFlowBackupManager
+import com.example.domain.content.LatexMathHelper
 import com.example.ui.canvas.AiGenerateMapDialog
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.MindFlowTheme
 import com.example.ui.viewmodel.DashboardTab
 import com.example.ui.viewmodel.DashboardViewModel
+import com.example.ui.viewmodel.GlobalNodeSearchResult
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -116,7 +120,12 @@ fun DashboardScreen(
     appLockManager: AppLockManager,
     aiConfigStorage: AiConfigStorage,
     geminiClient: GeminiApiClient,
+    driveBackupConfigStorage: DriveBackupConfigStorage,
+    driveBackupClient: GoogleDriveBackupClient,
+    pendingQuickCreate: Boolean = false,
+    onConsumeQuickCreate: () -> Unit = {},
     onOpenMap: (Long) -> Unit,
+    onOpenMapNode: (mapId: Long, nodeId: Long) -> Unit = { mapId, _ -> onOpenMap(mapId) },
     onOpenAiImport: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -137,6 +146,14 @@ fun DashboardScreen(
     LaunchedEffect(Unit) {
         viewModel.openMapEvent.collect { newMapId ->
             onOpenMap(newMapId)
+        }
+    }
+
+    LaunchedEffect(pendingQuickCreate) {
+        if (pendingQuickCreate) {
+            viewModel.onSelectTab(DashboardTab.MY_MAPS)
+            showNewMapDialog = true
+            onConsumeQuickCreate()
         }
     }
 
@@ -289,6 +306,8 @@ fun DashboardScreen(
                     appLockManager = appLockManager,
                     aiConfigStorage = aiConfigStorage,
                     geminiClient = geminiClient,
+                    driveBackupConfigStorage = driveBackupConfigStorage,
+                    driveBackupClient = driveBackupClient,
                     onShowMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     },
@@ -371,7 +390,9 @@ fun DashboardScreen(
                     }
                 }
 
-                uiState.pinnedMaps.isEmpty() && uiState.otherMaps.isEmpty() -> {
+                uiState.pinnedMaps.isEmpty() &&
+                    uiState.otherMaps.isEmpty() &&
+                    (uiState.searchQuery.trim().isEmpty() || uiState.nodeSearchResults.isEmpty()) -> {
                     val isSearching = uiState.searchQuery.trim().isNotEmpty()
                     DashboardEmptyState(
                         title = stringResource(
@@ -386,6 +407,7 @@ fun DashboardScreen(
                 }
 
                 else -> {
+                    val isSearching = uiState.searchQuery.trim().isNotEmpty()
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 164.dp),
                         contentPadding = PaddingValues(
@@ -400,6 +422,28 @@ fun DashboardScreen(
                             .fillMaxSize()
                             .testTag("maps_grid"),
                     ) {
+                        if (isSearching && uiState.nodeSearchResults.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                SectionHeader(
+                                    text = stringResource(
+                                        R.string.dashboard_matching_nodes_section,
+                                        uiState.nodeSearchResults.size,
+                                    ),
+                                )
+                            }
+                            items(
+                                items = uiState.nodeSearchResults,
+                                key = { "node_match_${it.node.id}" },
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) { result ->
+                                GlobalNodeSearchCard(
+                                    result = result,
+                                    query = uiState.searchQuery.trim(),
+                                    onClick = { onOpenMapNode(result.map.id, result.node.id) },
+                                )
+                            }
+                        }
+
                         if (uiState.pinnedMaps.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 SectionHeader(text = stringResource(R.string.dashboard_pinned_section))
@@ -837,6 +881,116 @@ private fun MindFlowBrandMark(modifier: Modifier = Modifier) {
             drawCircle(secondary, radius = 2.6.dp.toPx(), center = topR)
             drawCircle(primary, radius = 2.6.dp.toPx(), center = midR)
             drawCircle(tertiary, radius = 2.6.dp.toPx(), center = botR)
+        }
+    }
+}
+
+@Composable
+private fun GlobalNodeSearchCard(
+    result: GlobalNodeSearchResult,
+    query: String,
+    onClick: () -> Unit,
+) {
+    val extras = MindFlowTheme.extras
+    val displayTitle = remember(result.node.text, result.node.iconEmoji) {
+        val plain = LatexMathHelper.toPlainDisplayString(result.node.text.ifBlank { "Untitled" })
+        if (result.node.iconEmoji.isNotBlank()) "${result.node.iconEmoji} $plain" else plain
+    }
+    val noteSnippet = remember(result.node.note, query) {
+        val plainNote = LatexMathHelper.toPlainDisplayString(result.node.note.replace("\n", " ").trim())
+        if (plainNote.isEmpty()) return@remember null
+        val matchIdx = plainNote.indexOf(query, ignoreCase = true)
+        if (matchIdx < 0 || plainNote.length <= 100) {
+            plainNote.take(100)
+        } else {
+            val start = (matchIdx - 28).coerceAtLeast(0)
+            val end = (matchIdx + query.length + 52).coerceAtMost(plainNote.length)
+            val prefix = if (start > 0) "…" else ""
+            val suffix = if (end < plainNote.length) "…" else ""
+            "$prefix${plainNote.substring(start, end)}$suffix"
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extras.subtleBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("global_node_match_${result.node.id}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Hub,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    result.matchedTag?.let { tag ->
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = "#$tag",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                if (result.matchedInNote && noteSnippet != null) {
+                    Text(
+                        text = noteSnippet,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.dashboard_in_map_label, result.map.title),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

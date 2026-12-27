@@ -14,6 +14,8 @@ import com.example.data.local.NodeShape
 import com.example.data.network.AiTopicSuggestion
 import com.example.data.repository.MindFlowRepository
 import com.example.domain.ai.ParsedMindMapDocument
+import com.example.domain.backup.MapSafetySnapshotStorage
+import com.example.domain.backup.SafetySnapshotMeta
 import com.example.domain.content.NodeGroupIdsCodec
 import com.example.domain.content.NodeMathHelper
 import com.example.domain.content.NodeMathSummary
@@ -103,6 +105,7 @@ data class CanvasUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val showDotGrid: Boolean = true,
+    val lastSnapshotMeta: SafetySnapshotMeta? = null,
     val isLoading: Boolean = true,
 ) {
     val selectedNodeId: Long?
@@ -140,6 +143,8 @@ data class CanvasUiState(
 sealed interface CanvasEvent {
     data object FitToScreen : CanvasEvent
     data class ShowSnackbar(val message: String) : CanvasEvent
+    data class ShowUndoSnackbar(val message: String) : CanvasEvent
+    data class SyncReminders(val previousNodes: List<NodeEntity>, val currentNodes: List<NodeEntity>) : CanvasEvent
     data class CenterOnNode(val nodeId: Long, val minZoom: Float = 0.9f) : CanvasEvent
 }
 
@@ -160,11 +165,13 @@ private data class CanvasControlState(
     val presentationSlideIndex: Int = 0,
     val isZenMode: Boolean = false,
     val historyVersion: Int = 0,
+    val lastSnapshotMeta: SafetySnapshotMeta? = null,
 )
 
 class CanvasViewModel(
     private val mapId: Long,
     private val repository: MindFlowRepository,
+    private val safetySnapshotStorage: MapSafetySnapshotStorage? = null,
 ) : ViewModel() {
 
     private val undoManager = UndoRedoManager(maxHistory = 30)
@@ -176,6 +183,15 @@ class CanvasViewModel(
 
     private val _events = MutableSharedFlow<CanvasEvent>(extraBufferCapacity = 10)
     val events: SharedFlow<CanvasEvent> = _events.asSharedFlow()
+
+    init {
+        if (safetySnapshotStorage != null) {
+            viewModelScope.launch {
+                val meta = safetySnapshotStorage.getSnapshotMeta(mapId)
+                _controlState.update { it.copy(lastSnapshotMeta = meta) }
+            }
+        }
+    }
 
     private val extraMetaFlow = combine(
         repository.observeGroups(mapId),
@@ -276,6 +292,7 @@ class CanvasViewModel(
             canUndo = undoManager.canUndo,
             canRedo = undoManager.canRedo,
             showDotGrid = showDotGrid,
+            lastSnapshotMeta = control.lastSnapshotMeta,
             isLoading = false,
         )
     }.stateIn(
@@ -618,7 +635,52 @@ class CanvasViewModel(
     }
 
     // -------------------------------------------------------------------------
-    // Undo / Redo
+    // Safety Snapshot (internal rolling JSON, no Room schema change)
+    // -------------------------------------------------------------------------
+    private fun saveSafetySnapshot(reason: String, explicitSnapshot: MapSnapshot? = null) {
+        val storage = safetySnapshotStorage ?: return
+        val snap = explicitSnapshot ?: currentSnapshot() ?: return
+        viewModelScope.launch {
+            val saved = storage.saveSnapshot(mapId, snap, reason)
+            if (saved) {
+                val meta = storage.getSnapshotMeta(mapId)
+                _controlState.update { it.copy(lastSnapshotMeta = meta) }
+            }
+        }
+    }
+
+    fun restoreLastSafetySnapshot() {
+        val storage = safetySnapshotStorage ?: return
+        viewModelScope.launch {
+            val restored = storage.loadSnapshot(mapId)
+            if (restored == null) {
+                _events.tryEmit(CanvasEvent.ShowSnackbar("No safety snapshot available for this map."))
+                return@launch
+            }
+            val current = currentSnapshot()
+            if (current != null) {
+                undoManager.recordBeforeMutation(current)
+                bumpHistory()
+            }
+            repository.restoreMapSnapshot(mapId, restored)
+            _controlState.update {
+                it.copy(isMultiSelectMode = false, selectedNodeIds = emptySet(), linkSourceNodeId = null)
+            }
+            _events.tryEmit(
+                CanvasEvent.SyncReminders(
+                    previousNodes = current?.nodes.orEmpty(),
+                    currentNodes = restored.nodes,
+                )
+            )
+            _events.tryEmit(CanvasEvent.FitToScreen)
+            _events.tryEmit(
+                CanvasEvent.ShowUndoSnackbar("Restored snapshot (${restored.nodes.size} nodes).")
+            )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Undo / Redo (reminder-safe & voice-note preserving)
     // -------------------------------------------------------------------------
     fun undo() {
         val current = currentSnapshot() ?: return
@@ -627,6 +689,7 @@ class CanvasViewModel(
         val layoutChanged = previous.layoutType != current.layoutType
         viewModelScope.launch {
             repository.restoreMapSnapshot(mapId, previous)
+            _events.tryEmit(CanvasEvent.SyncReminders(previousNodes = current.nodes, currentNodes = previous.nodes))
             if (layoutChanged) {
                 _events.tryEmit(CanvasEvent.FitToScreen)
             }
@@ -640,6 +703,7 @@ class CanvasViewModel(
         val layoutChanged = next.layoutType != current.layoutType
         viewModelScope.launch {
             repository.restoreMapSnapshot(mapId, next)
+            _events.tryEmit(CanvasEvent.SyncReminders(previousNodes = current.nodes, currentNodes = next.nodes))
             if (layoutChanged) {
                 _events.tryEmit(CanvasEvent.FitToScreen)
             }
@@ -837,12 +901,17 @@ class CanvasViewModel(
     }
 
     fun deleteNode(nodeId: Long, fromOutline: Boolean = false) {
-        val node = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
+        val state = uiState.value
+        val node = state.allNodes.firstOrNull { it.id == nodeId } ?: return
         if (node.isMainRoot) {
             _events.tryEmit(CanvasEvent.ShowSnackbar("Root node cannot be deleted."))
             return
         }
         val parentId = node.parentId
+        val subtreeCount = NodeGeometry.computeSubtreeIds(nodeId, state.allNodes).size
+        if (subtreeCount >= 3) {
+            saveSafetySnapshot("Delete branch ($subtreeCount nodes)")
+        }
         recordUndoPoint()
         if (fromOutline && !node.isFloating) needsRelayoutOnCanvasReturn = true
         viewModelScope.launch {
@@ -853,12 +922,21 @@ class CanvasViewModel(
                     selectedNodeIds = parentId?.let(::setOf) ?: emptySet(),
                 )
             }
+            _events.tryEmit(
+                CanvasEvent.ShowUndoSnackbar(
+                    if (subtreeCount > 1) "Deleted $subtreeCount nodes." else "Node deleted."
+                )
+            )
         }
     }
 
     fun deleteSelectedNodes() {
         val targets = uiState.value.selectedNodeIds
         if (targets.isEmpty()) return
+        val totalImpact = uiState.value.batchDeleteTargetCount()
+        if (totalImpact > 0) {
+            saveSafetySnapshot("Bulk delete ($totalImpact nodes)")
+        }
         recordUndoPoint()
         viewModelScope.launch {
             val result = repository.deleteNodesBatch(mapId, targets)
@@ -868,7 +946,7 @@ class CanvasViewModel(
             when {
                 result.rootSkipped && result.deletedCount > 0 -> {
                     _events.tryEmit(
-                        CanvasEvent.ShowSnackbar("Deleted ${result.deletedCount} node(s). Root node was protected.")
+                        CanvasEvent.ShowUndoSnackbar("Deleted ${result.deletedCount} node(s). Root was protected.")
                     )
                 }
                 result.rootSkipped && result.deletedCount == 0 -> {
@@ -876,6 +954,81 @@ class CanvasViewModel(
                         CanvasEvent.ShowSnackbar("Root node cannot be deleted.")
                     )
                 }
+                result.deletedCount > 0 -> {
+                    _events.tryEmit(
+                        CanvasEvent.ShowUndoSnackbar("Deleted ${result.deletedCount} node(s).")
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyTagToSelected(rawTag: String, add: Boolean) {
+        val targets = uiState.value.selectedNodeIds
+        val clean = rawTag.trim().removePrefix("#").trim()
+        if (targets.isEmpty() || clean.isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            val updated = repository.addOrRemoveTagBatch(mapId, targets, clean, add)
+            if (updated == 0) {
+                undoManager.discardLastUndo()
+                bumpHistory()
+                _events.tryEmit(CanvasEvent.ShowSnackbar("No nodes needed tag update."))
+            } else {
+                val verb = if (add) "Added #$clean to" else "Removed #$clean from"
+                _events.tryEmit(CanvasEvent.ShowUndoSnackbar("$verb $updated node(s)."))
+            }
+        }
+    }
+
+    fun moveSelectedUnderParent(newParentId: Long) {
+        val state = uiState.value
+        val targets = state.selectedNodeIds
+        if (targets.isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            val moved = repository.moveNodesUnderParent(
+                mapId = mapId,
+                nodeIds = targets,
+                newParentId = newParentId,
+                layoutType = state.layoutType,
+                measuredSizesDp = _measuredSizesDp.toMap(),
+            )
+            if (moved == 0) {
+                undoManager.discardLastUndo()
+                bumpHistory()
+                _events.tryEmit(CanvasEvent.ShowSnackbar("Could not move selection under that node."))
+            } else {
+                _controlState.update { it.copy(isMultiSelectMode = false, selectedNodeIds = setOf(newParentId)) }
+                _events.tryEmit(CanvasEvent.ShowUndoSnackbar("Moved $moved node(s)."))
+            }
+        }
+    }
+
+    fun duplicateSelectedNodes() {
+        val state = uiState.value
+        val targets = state.selectedNodeIds
+        if (targets.isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            val createdIds = repository.duplicateSelectedSubtrees(
+                mapId = mapId,
+                nodeIds = targets,
+                layoutType = state.layoutType,
+                measuredSizesDp = _measuredSizesDp.toMap(),
+            )
+            if (createdIds.isEmpty()) {
+                undoManager.discardLastUndo()
+                bumpHistory()
+                _events.tryEmit(CanvasEvent.ShowSnackbar("Select a non-root node to duplicate."))
+            } else {
+                _controlState.update {
+                    it.copy(
+                        isMultiSelectMode = createdIds.size > 1,
+                        selectedNodeIds = createdIds.toSet(),
+                    )
+                }
+                _events.tryEmit(CanvasEvent.ShowUndoSnackbar("Duplicated ${createdIds.size} branch(es)."))
             }
         }
     }
@@ -896,6 +1049,10 @@ class CanvasViewModel(
 
     suspend fun buildExportMarkdown(): String? = repository.buildMapMarkdown(mapId)
 
+    suspend fun buildExportOpml(): String? = repository.buildMapOpml(mapId)
+
+    suspend fun buildExportFreeMind(): String? = repository.buildMapFreeMind(mapId)
+
     /**
      * Attaches a validated JSON branch under [parentNodeId], capturing the full pre-import
      * map snapshot (nodes, checklists, cross-links, layout) inside UndoRedoManager so one tap
@@ -915,6 +1072,7 @@ class CanvasViewModel(
             )
         }
         undoManager.recordBeforeMutation(snapshot)
+        saveSafetySnapshot("Import JSON branch", explicitSnapshot = snapshot)
         bumpHistory()
 
         val result = repository.importBranchUnderNode(
@@ -1075,6 +1233,9 @@ class CanvasViewModel(
         if (q.isEmpty()) return
         val r = state.replaceQuery
         val targetId = if (!replaceAll) state.activeSearchMatchNodeId else null
+        if (replaceAll) {
+            saveSafetySnapshot("Replace all: \"$q\"")
+        }
         recordUndoPoint()
         viewModelScope.launch {
             val count = repository.replaceTextInMap(
@@ -1130,6 +1291,18 @@ class CanvasViewModel(
         }
     }
 
+    fun updateNodeVoiceNote(nodeId: Long, voiceNotePath: String?, durationMs: Long) {
+        viewModelScope.launch {
+            repository.updateNodeVoiceNote(mapId, nodeId, voiceNotePath, durationMs)
+        }
+    }
+
+    fun updateNodeReminder(nodeId: Long, reminderAtMs: Long?) {
+        viewModelScope.launch {
+            repository.updateNodeReminder(mapId, nodeId, reminderAtMs)
+        }
+    }
+
     suspend fun getNodesForMapOnce(targetMapId: Long): List<NodeEntity> =
         repository.getNodesForMapOnce(targetMapId)
 
@@ -1167,6 +1340,7 @@ class CanvasViewModel(
     fun attachAiExpandedChildren(parentId: Long, items: List<AiTopicSuggestion>) {
         val parent = uiState.value.allNodes.firstOrNull { it.id == parentId } ?: return
         if (items.isEmpty()) return
+        saveSafetySnapshot("AI expand (${items.size} topics)")
         recordUndoPoint()
         viewModelScope.launch {
             val inserted = repository.addAiExpandedChildren(

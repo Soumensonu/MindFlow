@@ -42,3 +42,30 @@
     public static ** valueOf(java.lang.String);
 }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# AppWidget, Quick Settings Tile & Reminder BroadcastReceiver entrypoints
+-keep public class com.example.widget.MindFlowWidgetProvider { *; }
+-keep public class com.example.tile.QuickMindFlowTileService { *; }
+-keep public class com.example.data.notifications.NodeReminderReceiver { *; }
+
+# Keep Network DTOs, Security configs & Content codecs across R8 optimization
+-keepclassmembers class com.example.data.network.** { *; }
+-keepclassmembers class com.example.data.security.** { *; }
+-keepclassmembers class com.example.domain.content.** { *; }
+-keepclassmembers class com.example.domain.undo.** { *; }
+
+# XML Pull Parser (OPML 2.0 & FreeMind .mm import/export)
+-keep class org.xmlpull.** { *; }
+-dontwarn org.xmlpull.**
+
+# AndroidX Credential Manager & Google Identity Services (optional Drive backup)
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn androidx.credentials.**
+-dontwarn com.google.android.libraries.identity.googleid.**
+
+# Suppress benign warnings from optional transitive references in release shrinking
+-dontwarn java.lang.invoke.StringConcatFactory
+-dontwarn javax.annotation.**
+-dontwarn org.slf4j.**
+

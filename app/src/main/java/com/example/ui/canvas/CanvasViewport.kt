@@ -35,6 +35,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -237,7 +238,7 @@ fun CanvasViewport(
         val start: Offset,
         val control: Offset,
         val end: Offset,
-        val midpoint: Offset,
+        val labelAnchor: Offset,
     )
 
     data class ComputedGroupBox(
@@ -257,30 +258,77 @@ fun CanvasViewport(
         )
     }
 
+    val linkPillSizes = remember { mutableStateMapOf<Long, IntSize>() }
+
     val linkRenders = remember(
-        links, visibleById, measuredSizesDp, panOffsetPx, scale, viewportSize, morphProgress.value, dragOffsetsDp
+        links, visibleNodes, visibleById, measuredSizesDp, panOffsetPx, scale, viewportSize, morphProgress.value, dragOffsetsDp
     ) {
+        val nodePaddingPx = 12f * densityValue * scale
+        val nodeRects = visibleNodes.map { node ->
+            val pos = animatedWorldPosition(node)
+            val sz = NodeGeometry.resolveNodeSize(node, measuredSizesDp)
+            val c = toScreen(pos.x, pos.y)
+            val hw = (sz.widthDp * densityValue * scale) / 2f + nodePaddingPx
+            val hh = (sz.heightDp * densityValue * scale) / 2f + nodePaddingPx
+            FloatArray(4).apply {
+                this[0] = c.x - hw
+                this[1] = c.y - hh
+                this[2] = c.x + hw
+                this[3] = c.y + hh
+            }
+        }
+
+        fun overlapArea(cx: Float, cy: Float, hw: Float, hh: Float): Float {
+            val l = cx - hw
+            val t = cy - hh
+            val r = cx + hw
+            val b = cy + hh
+            var total = 0f
+            for (nr in nodeRects) {
+                val ox = (minOf(r, nr[2]) - maxOf(l, nr[0])).coerceAtLeast(0f)
+                val oy = (minOf(b, nr[3]) - maxOf(t, nr[1])).coerceAtLeast(0f)
+                total += ox * oy
+            }
+            return total
+        }
+
         links.mapNotNull { link ->
             val from = visibleById[link.fromNodeId] ?: return@mapNotNull null
             val to = visibleById[link.toNodeId] ?: return@mapNotNull null
             val fromPos = animatedWorldPosition(from)
             val toPos = animatedWorldPosition(to)
+            val fromSize = NodeGeometry.resolveNodeSize(from, measuredSizesDp)
             val toSize = NodeGeometry.resolveNodeSize(to, measuredSizesDp)
 
-            val pStart = toScreen(fromPos.x, fromPos.y)
+            val pFromCenter = toScreen(fromPos.x, fromPos.y)
             val pTargetCenter = toScreen(toPos.x, toPos.y)
-            val dx = pTargetCenter.x - pStart.x
-            val dy = pTargetCenter.y - pStart.y
+            val dx = pTargetCenter.x - pFromCenter.x
+            val dy = pTargetCenter.y - pFromCenter.y
             val dist = hypot(dx, dy).coerceAtLeast(1f)
 
             val nx = -dy / dist
             val ny = dx / dist
-            val archMagnitude = (dist * 0.18f).coerceIn(28f * scale, 110f * scale)
+            val archMagnitude = (dist * 0.22f).coerceIn(32f * scale, 120f * scale)
             val control = Offset(
-                x = (pStart.x + pTargetCenter.x) / 2f + nx * archMagnitude,
-                y = (pStart.y + pTargetCenter.y) / 2f + ny * archMagnitude,
+                x = (pFromCenter.x + pTargetCenter.x) / 2f + nx * archMagnitude,
+                y = (pFromCenter.y + pTargetCenter.y) / 2f + ny * archMagnitude,
             )
 
+            // Clip start to outer edge of source node
+            val fRx = (fromSize.widthDp * densityValue * scale) / 2f + 4f * scale
+            val fRy = (fromSize.heightDp * densityValue * scale) / 2f + 4f * scale
+            val sx = control.x - pFromCenter.x
+            val sy = control.y - pFromCenter.y
+            val sLen = hypot(sx, sy).coerceAtLeast(1f)
+            val sux = sx / sLen
+            val suy = sy / sLen
+            val sHit = 1f / hypot(sux / fRx, suy / fRy).coerceAtLeast(0.001f)
+            val pStart = Offset(
+                x = pFromCenter.x + sux * sHit,
+                y = pFromCenter.y + suy * sHit,
+            )
+
+            // Clip end to outer edge of target node
             val rx = (toSize.widthDp * densityValue * scale) / 2f + 6f * scale
             val ry = (toSize.heightDp * densityValue * scale) / 2f + 6f * scale
             val tx = pTargetCenter.x - control.x
@@ -293,11 +341,72 @@ fun CanvasViewport(
                 x = pTargetCenter.x - ux * hitFactor,
                 y = pTargetCenter.y - uy * hitFactor,
             )
-            val mid = Offset(
-                x = 0.25f * pStart.x + 0.5f * control.x + 0.25f * end.x,
-                y = 0.25f * pStart.y + 0.5f * control.y + 0.25f * end.y,
+
+            fun quadPt(t: Float): Offset {
+                val u = 1f - t
+                return Offset(
+                    x = u * u * pStart.x + 2f * u * t * control.x + t * t * end.x,
+                    y = u * u * pStart.y + 2f * u * t * control.y + t * t * end.y,
+                )
+            }
+
+            // Pick a clean non-overlapping label anchor offset away from node boxes
+            val pillHalfW = if (link.label.isNotBlank()) {
+                val measuredW = linkPillSizes[link.id]?.width?.toFloat()
+                if (measuredW != null && measuredW > 0f) measuredW / 2f
+                else (link.label.length * 3.4f + 12f) * densityValue
+            } else {
+                12f * densityValue
+            }
+            val pillHalfH = if (link.label.isNotBlank()) {
+                val measuredH = linkPillSizes[link.id]?.height?.toFloat()
+                if (measuredH != null && measuredH > 0f) measuredH / 2f
+                else 12f * densityValue
+            } else {
+                12f * densityValue
+            }
+
+            val candidates = listOf(
+                0.50f to 16f,
+                0.50f to -16f,
+                0.50f to 30f,
+                0.50f to -30f,
+                0.38f to 22f,
+                0.62f to 22f,
+                0.38f to -22f,
+                0.62f to -22f,
+                0.50f to 46f,
+                0.50f to -46f,
+                0.50f to 62f,
+                0.50f to -62f,
+                0.50f to 0f,
             )
-            ComputedLinkRender(link = link, start = pStart, control = control, end = end, midpoint = mid)
+            var bestAnchor = quadPt(0.5f)
+            var bestScore = Float.MAX_VALUE
+            for ((t, nOffDp) in candidates) {
+                val basePt = quadPt(t)
+                val cand = Offset(
+                    x = basePt.x + nx * nOffDp * densityValue,
+                    y = basePt.y + ny * nOffDp * densityValue,
+                )
+                val score = overlapArea(cand.x, cand.y, pillHalfW, pillHalfH)
+                if (score == 0f) {
+                    bestAnchor = cand
+                    break
+                }
+                if (score < bestScore) {
+                    bestScore = score
+                    bestAnchor = cand
+                }
+            }
+
+            ComputedLinkRender(
+                link = link,
+                start = pStart,
+                control = control,
+                end = end,
+                labelAnchor = bestAnchor,
+            )
         }
     }
 
@@ -435,8 +544,18 @@ fun CanvasViewport(
 
         // Layer 1: Visual Group Boundaries / Braces + Tree Branches + Animated Cross-Links
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val viewL = -cullMarginPx
+            val viewT = -cullMarginPx
+            val viewR = size.width + cullMarginPx
+            val viewB = size.height + cullMarginPx
+
+            fun rectIntersectsViewport(l: Float, t: Float, r: Float, b: Float): Boolean {
+                return r >= viewL && l <= viewR && b >= viewT && t <= viewB
+            }
+
             // 1a. Visual Group overlays (Boundary boxes & Summary braces behind nodes)
             for (gb in groupBoxes) {
+                if (!rectIntersectsViewport(gb.left, gb.top, gb.right, gb.bottom)) continue
                 val gColor = NodePalette.parseColor(gb.group.colorHex, Color(0xFF6366F1))
                 val gType = NodeGroupType.fromKey(gb.group.type)
                 val gStyle = NodeGroupStyle.fromKey(gb.group.style)
@@ -581,6 +700,12 @@ fun CanvasViewport(
                         minHandlePx = minCurveHandle,
                     )
 
+                    val segL = minOf(spec.start.x, spec.end.x, spec.cp1.x, spec.cp2.x)
+                    val segT = minOf(spec.start.y, spec.end.y, spec.cp1.y, spec.cp2.y)
+                    val segR = maxOf(spec.start.x, spec.end.x, spec.cp1.x, spec.cp2.x)
+                    val segB = maxOf(spec.start.y, spec.end.y, spec.cp1.y, spec.cp2.y)
+                    if (!rectIntersectsViewport(segL, segT, segR, segB)) continue
+
                     val path = if (handDrawnStyle) {
                         buildSketchyBranchPath(spec.start, spec.cp1, spec.cp2, spec.end, child.id, wobblePx = 4.2f * scale)
                     } else {
@@ -621,6 +746,11 @@ fun CanvasViewport(
             val arrowSpread = 0.48f
 
             for (item in linkRenders) {
+                val ll = minOf(item.start.x, item.end.x, item.control.x)
+                val lt = minOf(item.start.y, item.end.y, item.control.y)
+                val lr = maxOf(item.start.x, item.end.x, item.control.x)
+                val lb = maxOf(item.start.y, item.end.y, item.control.y)
+                if (!rectIntersectsViewport(ll, lt, lr, lb)) continue
                 val linkColor = NodePalette.parseColor(item.link.colorHex, Color(0xFF38BDF8))
                 val effect = when (LinkLineStyle.fromKey(item.link.lineStyle)) {
                     LinkLineStyle.SOLID -> if (animatedConnectors && !isLayoutLocked) {
@@ -756,6 +886,11 @@ fun CanvasViewport(
         for (item in linkRenders) {
             val linkColor = NodePalette.parseColor(item.link.colorHex, Color(0xFF38BDF8))
             val hasLabel = item.link.label.isNotBlank()
+            val measuredPillSize = linkPillSizes[item.link.id]
+            val halfPillW = measuredPillSize?.width?.div(2f)
+                ?: if (hasLabel) (item.link.label.length * 3.4f + 12f) * densityValue else 14f * densityValue
+            val halfPillH = measuredPillSize?.height?.div(2f) ?: (13f * densityValue)
+
             androidx.compose.runtime.key("link_pill_${item.link.id}") {
                 Surface(
                     shape = if (hasLabel) RoundedCornerShape(10.dp) else CircleShape,
@@ -766,9 +901,14 @@ fun CanvasViewport(
                         .zIndex(7f)
                         .offset {
                             IntOffset(
-                                x = (item.midpoint.x - if (hasLabel) 36f else 14f).roundToInt(),
-                                y = (item.midpoint.y - 14f).roundToInt(),
+                                x = (item.labelAnchor.x - halfPillW).roundToInt(),
+                                y = (item.labelAnchor.y - halfPillH).roundToInt(),
                             )
+                        }
+                        .onSizeChanged { sz ->
+                            if (linkPillSizes[item.link.id] != sz) {
+                                linkPillSizes[item.link.id] = sz
+                            }
                         }
                         .minimumInteractiveComponentSize()
                         .clickable { onLinkClick(item.link) }

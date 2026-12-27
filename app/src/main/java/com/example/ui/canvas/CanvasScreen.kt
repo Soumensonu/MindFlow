@@ -56,6 +56,8 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.SelfImprovement
@@ -73,8 +75,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -94,6 +98,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -110,7 +115,9 @@ import com.example.data.local.NodeGroupType
 import com.example.data.local.NodeLinkEntity
 import com.example.data.local.NodeShape
 import com.example.data.media.ImageAttachmentStorage
+import com.example.data.media.VoiceNoteStorage
 import com.example.data.network.GeminiApiClient
+import com.example.data.notifications.NodeReminderScheduler
 import com.example.domain.content.NodeProgress
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodeGeometry
@@ -135,6 +142,7 @@ private const val MAX_ZOOM = 2.5f
 fun CanvasScreen(
     viewModel: CanvasViewModel,
     imageStorage: ImageAttachmentStorage,
+    voiceNoteStorage: VoiceNoteStorage,
     geminiClient: GeminiApiClient,
     initialFocusNodeId: Long? = null,
     onBack: () -> Unit,
@@ -142,6 +150,7 @@ fun CanvasScreen(
     onJumpToMapNode: (targetMapId: Long, targetNodeId: Long) -> Unit = { _, _ -> },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val density = LocalDensity.current.density
     val extras = MindFlowTheme.extras
     val scope = rememberCoroutineScope()
@@ -171,12 +180,17 @@ fun CanvasScreen(
     var interMapPickerNodeId by remember { mutableStateOf<Long?>(null) }
     var aiExpandTargetNode by remember { mutableStateOf<NodeEntity?>(null) }
     var aiSummarizeTargetNode by remember { mutableStateOf<NodeEntity?>(null) }
+    var showStudyMode by remember { mutableStateOf(false) }
+    var showBulkTagDialog by remember { mutableStateOf(false) }
+    var showMoveParentDialog by remember { mutableStateOf(false) }
+    var showRestoreSnapshotDialog by remember { mutableStateOf(false) }
 
     BackHandler(
-        enabled = uiState.isPresentationMode || uiState.isZenMode ||
+        enabled = showStudyMode || uiState.isPresentationMode || uiState.isZenMode ||
             uiState.isLinkMode || uiState.isMultiSelectMode || uiState.isSearchOpen
     ) {
         when {
+            showStudyMode -> showStudyMode = false
             uiState.isPresentationMode -> viewModel.exitPresentationMode()
             uiState.isZenMode -> viewModel.exitZenMode()
             uiState.isLinkMode -> viewModel.cancelLinkMode()
@@ -267,6 +281,47 @@ fun CanvasScreen(
                 }
                 is CanvasEvent.ShowSnackbar -> {
                     snackbarHostState.showSnackbar(event.message)
+                }
+                is CanvasEvent.ShowUndoSnackbar -> {
+                    val res = snackbarHostState.showSnackbar(
+                        message = event.message,
+                        actionLabel = context.getString(R.string.action_undo),
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        viewModel.undo()
+                    }
+                }
+                is CanvasEvent.SyncReminders -> {
+                    val now = System.currentTimeMillis()
+                    val activeMapId = uiState.map?.id
+                    val activeMapTitle = uiState.map?.title.orEmpty()
+                    val currentById = event.currentNodes.associateBy { it.id }
+                    val prevById = event.previousNodes.associateBy { it.id }
+                    // Cancel alarms for nodes that were removed or cleared in target state
+                    event.previousNodes.forEach { prev ->
+                        val curr = currentById[prev.id]
+                        if (prev.reminderAtMs != null && (curr == null || curr.reminderAtMs != prev.reminderAtMs)) {
+                            NodeReminderScheduler.cancelReminder(context, prev.id)
+                        }
+                    }
+                    // Re-schedule future alarms for restored/changed nodes
+                    if (activeMapId != null) {
+                        event.currentNodes.forEach { curr ->
+                            val at = curr.reminderAtMs
+                            val prevAt = prevById[curr.id]?.reminderAtMs
+                            if (at != null && at > now && at != prevAt) {
+                                NodeReminderScheduler.scheduleReminder(
+                                    context = context,
+                                    mapId = activeMapId,
+                                    nodeId = curr.id,
+                                    nodeTitle = curr.text,
+                                    mapTitle = activeMapTitle,
+                                    triggerAtMs = at,
+                                )
+                            }
+                        }
+                    }
                 }
                 is CanvasEvent.CenterOnNode -> {
                     val target = uiState.allNodes.firstOrNull { it.id == event.nodeId } ?: return@collect
@@ -468,6 +523,7 @@ fun CanvasScreen(
                 slideCount = uiState.presentationSlides.size,
                 activeNote = activeSlideNode?.note,
                 onPrev = { viewModel.stepPresentationSlide(-1) },
+                onFitAll = { fitVisibleMap(uiState.visibleNodes, animated = true) },
                 onNext = { viewModel.stepPresentationSlide(1) },
                 onExit = viewModel::exitPresentationMode,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -559,6 +615,9 @@ fun CanvasScreen(
                             onOpenVisualGroups = { showGroupSheet = true },
                             onEnterPresentation = viewModel::enterPresentationMode,
                             onEnterZenMode = viewModel::enterZenMode,
+                            onEnterStudyMode = { showStudyMode = true },
+                            hasSafetySnapshot = uiState.lastSnapshotMeta != null,
+                            onRestoreSnapshot = { showRestoreSnapshotDialog = true },
                             onExportJson = { showExportSheet = true },
                         )
                         AnimatedVisibility(visible = uiState.isSearchOpen) {
@@ -737,8 +796,28 @@ fun CanvasScreen(
                 canDeleteAny = deletableCount > 0,
                 onColor = { showColorSheet = true },
                 onShape = { showShapeSheet = true },
+                onTag = { showBulkTagDialog = true },
+                onMove = { showMoveParentDialog = true },
+                onDuplicate = viewModel::duplicateSelectedNodes,
                 onDelete = { showBatchDeleteDialog = true },
             )
+        }
+
+        // Full-Screen Study Mode Overlay (Flashcards + AI Quiz)
+        AnimatedVisibility(
+            visible = showStudyMode && uiState.map != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            uiState.map?.let { activeMap ->
+                StudyModeOverlay(
+                    mapTitle = activeMap.title,
+                    nodes = uiState.allNodes,
+                    checklistItems = uiState.allChecklistItems,
+                    geminiClient = geminiClient,
+                    onExit = { showStudyMode = false },
+                )
+            }
         }
     }
 
@@ -782,6 +861,7 @@ fun CanvasScreen(
             checklistItems = uiState.checklistByNodeId[detailsNode.id].orEmpty(),
             progress = uiState.progressByNodeId[detailsNode.id] ?: NodeProgress(0, 0, 0, 0),
             imageStorage = imageStorage,
+            voiceNoteStorage = voiceNoteStorage,
             onSaveDetails = { emoji, note, url, tags, imgPath ->
                 viewModel.updateNodeRichDetails(
                     nodeId = detailsNode.id,
@@ -791,6 +871,40 @@ fun CanvasScreen(
                     tags = tags,
                     imagePath = imgPath,
                 )
+            },
+            onSaveVoiceNote = { path, durationMs ->
+                viewModel.updateNodeVoiceNote(detailsNode.id, path, durationMs)
+            },
+            onSetReminder = { triggerAtMs ->
+                val mapId = uiState.map?.id ?: return@NodeDetailsBottomSheet
+                val mapTitle = uiState.map?.title.orEmpty()
+                viewModel.updateNodeReminder(detailsNode.id, triggerAtMs)
+                val scheduled = NodeReminderScheduler.scheduleReminder(
+                    context = context,
+                    mapId = mapId,
+                    nodeId = detailsNode.id,
+                    nodeTitle = detailsNode.text,
+                    mapTitle = mapTitle,
+                    triggerAtMs = triggerAtMs,
+                )
+                scope.launch {
+                    val msg = if (scheduled) {
+                        context.getString(
+                            R.string.reminder_scheduled_feedback,
+                            NodeReminderScheduler.formatReminderDateTime(triggerAtMs),
+                        )
+                    } else {
+                        context.getString(R.string.reminder_schedule_failed)
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                }
+            },
+            onClearReminder = {
+                NodeReminderScheduler.cancelReminder(context, detailsNode.id)
+                viewModel.updateNodeReminder(detailsNode.id, null)
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.reminder_cleared_feedback))
+                }
             },
             onSaveMath = { numericVal, unit ->
                 viewModel.updateNodeMath(detailsNode.id, numericVal, unit)
@@ -916,6 +1030,32 @@ fun CanvasScreen(
         )
     }
 
+    if (showBulkTagDialog && uiState.selectedNodeIds.isNotEmpty()) {
+        BulkTagDialog(
+            selectedCount = uiState.selectedNodeIds.size,
+            onApplyTag = { tag, add -> viewModel.applyTagToSelected(tag, add) },
+            onDismiss = { showBulkTagDialog = false },
+        )
+    }
+
+    if (showMoveParentDialog && uiState.selectedNodeIds.isNotEmpty()) {
+        MoveUnderParentDialog(
+            allNodes = uiState.allNodes,
+            selectedNodeIds = uiState.selectedNodeIds,
+            onSelectParent = { newParentId -> viewModel.moveSelectedUnderParent(newParentId) },
+            onDismiss = { showMoveParentDialog = false },
+        )
+    }
+
+    val snapshotMeta = uiState.lastSnapshotMeta
+    if (showRestoreSnapshotDialog && snapshotMeta != null) {
+        RestoreSnapshotConfirmDialog(
+            meta = snapshotMeta,
+            onConfirm = { viewModel.restoreLastSafetySnapshot() },
+            onDismiss = { showRestoreSnapshotDialog = false },
+        )
+    }
+
     val currentSingle = uiState.selectedNode
     if (showDeleteNodeDialog && currentSingle != null && !currentSingle.isMainRoot) {
         DeleteNodeConfirmDialog(
@@ -924,6 +1064,9 @@ fun CanvasScreen(
             onDismiss = { showDeleteNodeDialog = false },
             onConfirm = {
                 showDeleteNodeDialog = false
+                NodeGeometry.computeSubtreeIds(currentSingle.id, uiState.allNodes).forEach { id ->
+                    NodeReminderScheduler.cancelReminder(context, id)
+                }
                 viewModel.deleteNode(currentSingle.id, fromOutline = false)
             },
         )
@@ -936,6 +1079,9 @@ fun CanvasScreen(
             onDismiss = { outlineDeleteTarget = null },
             onConfirm = {
                 outlineDeleteTarget = null
+                NodeGeometry.computeSubtreeIds(target.id, uiState.allNodes).forEach { id ->
+                    NodeReminderScheduler.cancelReminder(context, id)
+                }
                 viewModel.deleteNode(target.id, fromOutline = true)
             },
         )
@@ -948,6 +1094,11 @@ fun CanvasScreen(
             onDismiss = { showBatchDeleteDialog = false },
             onConfirm = {
                 showBatchDeleteDialog = false
+                uiState.selectedNodes.filter { !it.isMainRoot }.forEach { node ->
+                    NodeGeometry.computeSubtreeIds(node.id, uiState.allNodes).forEach { id ->
+                        NodeReminderScheduler.cancelReminder(context, id)
+                    }
+                }
                 viewModel.deleteSelectedNodes()
             },
         )
@@ -963,6 +1114,8 @@ fun CanvasScreen(
             includeDotGrid = uiState.showDotGrid,
             loadExportJson = { viewModel.buildExportJson() },
             loadExportMarkdown = { viewModel.buildExportMarkdown() },
+            loadExportOpml = { viewModel.buildExportOpml() },
+            loadExportFreeMind = { viewModel.buildExportFreeMind() },
             onFeedback = { msg ->
                 scope.launch { snackbarHostState.showSnackbar(msg) }
             },
@@ -1129,6 +1282,9 @@ private fun CanvasUtilityBar(
     onOpenVisualGroups: () -> Unit,
     onEnterPresentation: () -> Unit,
     onEnterZenMode: () -> Unit,
+    onEnterStudyMode: () -> Unit,
+    hasSafetySnapshot: Boolean,
+    onRestoreSnapshot: () -> Unit,
     onExportJson: () -> Unit,
 ) {
     val extras = MindFlowTheme.extras
@@ -1402,6 +1558,25 @@ private fun CanvasUtilityBar(
                                 overflowExpanded = false
                                 onEnterZenMode()
                             },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.study_mode_title)) },
+                            leadingIcon = { Icon(Icons.Outlined.School, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onEnterStudyMode()
+                            },
+                            modifier = Modifier.testTag("canvas_menu_study_mode"),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.snapshot_restore_menu)) },
+                            leadingIcon = { Icon(Icons.Outlined.Restore, contentDescription = null) },
+                            enabled = hasSafetySnapshot,
+                            onClick = {
+                                overflowExpanded = false
+                                onRestoreSnapshot()
+                            },
+                            modifier = Modifier.testTag("canvas_menu_restore_snapshot"),
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_export)) },

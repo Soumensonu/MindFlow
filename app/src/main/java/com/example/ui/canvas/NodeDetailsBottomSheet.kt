@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,6 +88,9 @@ import com.example.R
 import com.example.data.local.NodeChecklistItemEntity
 import com.example.data.local.NodeEntity
 import com.example.data.media.ImageAttachmentStorage
+import com.example.data.media.VoiceNoteStorage
+import com.example.data.network.LinkPreviewFetcher
+import com.example.domain.content.LatexMathHelper
 import com.example.domain.content.NodeProgress
 import com.example.domain.content.NodeTagsCodec
 import com.example.ui.theme.MindFlowTheme
@@ -98,7 +103,11 @@ fun NodeDetailsBottomSheet(
     checklistItems: List<NodeChecklistItemEntity>,
     progress: NodeProgress,
     imageStorage: ImageAttachmentStorage,
+    voiceNoteStorage: VoiceNoteStorage,
     onSaveDetails: (iconEmoji: String, note: String, url: String, tags: List<String>, imagePath: String?) -> Unit,
+    onSaveVoiceNote: (path: String?, durationMs: Long) -> Unit,
+    onSetReminder: (triggerAtMs: Long) -> Unit,
+    onClearReminder: () -> Unit,
     onSaveMath: ((numericValue: Double?, numericUnit: String) -> Unit)? = null,
     onOpenInterMapLinkPicker: (() -> Unit)? = null,
     onJumpToLinkedNode: ((targetMapId: Long, targetNodeId: Long) -> Unit)? = null,
@@ -161,6 +170,8 @@ fun NodeDetailsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
@@ -373,7 +384,40 @@ fun NodeDetailsBottomSheet(
                         .fillMaxWidth()
                         .testTag("details_notes_input"),
                 )
+                val noteHasLatex = remember(noteText) { LatexMathHelper.containsLatex(noteText) }
+                val titleHasLatex = remember(node.text) { LatexMathHelper.containsLatex(node.text) }
+                if (titleHasLatex) {
+                    LatexPreviewCard(
+                        text = node.text,
+                        label = stringResource(R.string.latex_title_preview_label),
+                    )
+                }
+                if (noteHasLatex) {
+                    LatexPreviewCard(
+                        text = noteText,
+                        label = stringResource(R.string.latex_notes_preview_label),
+                    )
+                }
             }
+
+            HorizontalDivider(color = extras.subtleBorder)
+
+            // 3b. Voice Note Recording (Per Node, Offline .m4a)
+            VoiceNoteSection(
+                voiceNotePath = node.voiceNotePath,
+                voiceNoteDurationMs = node.voiceNoteDurationMs,
+                voiceNoteStorage = voiceNoteStorage,
+                onVoiceNoteChanged = onSaveVoiceNote,
+            )
+
+            HorizontalDivider(color = extras.subtleBorder)
+
+            // 3c. Node Reminder & Local Notification
+            NodeReminderSection(
+                reminderAtMs = node.reminderAtMs,
+                onSetReminder = onSetReminder,
+                onClearReminder = onClearReminder,
+            )
 
             HorizontalDivider(color = extras.subtleBorder)
 
@@ -585,6 +629,15 @@ fun NodeDetailsBottomSheet(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(stringResource(R.string.action_open_url))
                     }
+                }
+                val detectedUrls = remember(urlText, noteText) {
+                    LinkPreviewFetcher.extractUrls(urlText, noteText)
+                }
+                if (detectedUrls.isNotEmpty()) {
+                    LinkPreviewCardList(
+                        urls = detectedUrls,
+                        onOpenUrl = { clicked -> openExternalLinkSafely(context, clicked) },
+                    )
                 }
             }
 

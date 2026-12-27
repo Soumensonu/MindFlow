@@ -25,6 +25,8 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
@@ -144,9 +146,11 @@ fun MindMapNodeCard(
     val tags = remember(node.tagsJson) { NodeTagsCodec.decode(node.tagsJson) }
     val hasNote = node.note.isNotBlank()
     val hasUrl = node.url.isNotBlank()
+    val hasVoice = node.hasVoiceNote
+    val hasReminder = node.hasReminder
     val hasSum = sumSummary?.hasAnyNumeric == true
-    val showIndicators = hasNote || hasUrl || hasCrossLink || node.hasInterMapLink ||
-        tags.isNotEmpty() || progress.hasAnyProgress || hasSum
+    val showIndicators = hasNote || hasUrl || hasVoice || hasReminder || hasCrossLink ||
+        node.hasInterMapLink || tags.isNotEmpty() || progress.hasAnyProgress || hasSum
 
     val nodeShape: Shape = when (NodeShape.fromKey(node.shape)) {
         NodeShape.ROUNDED -> RoundedCornerShape(if (isRoot) 20.dp else 14.dp)
@@ -318,7 +322,7 @@ fun MindMapNodeCard(
                         append(node.text)
                     }
                 }
-                Text(
+                LatexRichText(
                     text = displayText,
                     style = if (isRoot) {
                         MaterialTheme.typography.titleMedium.copy(
@@ -333,6 +337,7 @@ fun MindMapNodeCard(
                     },
                     color = textColor,
                     textAlign = TextAlign.Center,
+                    mathBlockBackground = Color.Black.copy(alpha = 0.16f),
                 )
 
                 // Compact Rich Indicators, SUM Roll-up & Auto Progress Bar
@@ -382,7 +387,7 @@ fun MindMapNodeCard(
                         }
                     }
 
-                    if (hasNote || hasUrl || hasCrossLink || tags.isNotEmpty() || node.hasInterMapLink) {
+                    if (hasNote || hasUrl || hasVoice || hasReminder || hasCrossLink || tags.isNotEmpty() || node.hasInterMapLink) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -401,6 +406,23 @@ fun MindMapNodeCard(
                                     imageVector = Icons.Outlined.Description,
                                     contentDescription = "Has note",
                                     tint = textColor.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(11.dp),
+                                )
+                            }
+                            if (hasVoice) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = stringResource(R.string.cd_has_voice_note),
+                                    tint = textColor.copy(alpha = 0.92f),
+                                    modifier = Modifier.size(11.dp),
+                                )
+                            }
+                            if (hasReminder) {
+                                val isPast = (node.reminderAtMs ?: 0L) < System.currentTimeMillis()
+                                Icon(
+                                    imageVector = Icons.Outlined.NotificationsActive,
+                                    contentDescription = stringResource(R.string.cd_has_reminder),
+                                    tint = if (isPast) Color(0xFFFBBF24) else textColor.copy(alpha = 0.92f),
                                     modifier = Modifier.size(11.dp),
                                 )
                             }

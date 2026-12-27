@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     private var backgroundedAtMs: Long = 0L
     private val deepLinkFlow = MutableStateFlow<Pair<Long, Long>?>(null)
+    private val quickCreateFlow = MutableStateFlow(false)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleStorage.wrapContext(newBase))
@@ -69,7 +70,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        parseMindFlowDeepLink(intent.data)?.let { deepLinkFlow.value = it }
+        handleIncomingIntent(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,7 +85,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
 
-        parseMindFlowDeepLink(intent?.data)?.let { deepLinkFlow.value = it }
+        handleIncomingIntent(intent)
 
         val container = (application as MindFlowApplication).container
 
@@ -102,6 +103,7 @@ class MainActivity : ComponentActivity() {
             val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
             val biometricEnabled by container.appLockManager.biometricEnabledFlow.collectAsStateWithLifecycle()
             val pendingDeepLink by deepLinkFlow.collectAsStateWithLifecycle()
+            val pendingQuickCreate by quickCreateFlow.collectAsStateWithLifecycle()
             var showSplash by remember { mutableStateOf(true) }
             var launchRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
 
@@ -147,12 +149,18 @@ class MainActivity : ComponentActivity() {
                             MindFlowNavGraph(
                                 repository = container.repository,
                                 imageStorage = container.imageStorage,
+                                voiceNoteStorage = container.voiceNoteStorage,
                                 backupManager = container.backupManager,
                                 appLockManager = container.appLockManager,
                                 aiConfigStorage = container.aiConfigStorage,
                                 geminiClient = container.geminiApiClient,
+                                driveBackupConfigStorage = container.driveBackupConfigStorage,
+                                driveBackupClient = container.driveBackupClient,
+                                safetySnapshotStorage = container.safetySnapshotStorage,
                                 pendingDeepLink = pendingDeepLink,
                                 onConsumeDeepLink = { deepLinkFlow.value = null },
+                                pendingQuickCreate = pendingQuickCreate,
+                                onConsumeQuickCreate = { quickCreateFlow.value = false },
                             )
                             if (isLocked) {
                                 AppLockScreen(
@@ -177,6 +185,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val uri = intent.data
+        val isQuickNew = intent.getBooleanExtra(EXTRA_QUICK_CREATE_MAP, false) ||
+            (uri?.scheme.equals("mindflow", ignoreCase = true) && uri?.host.equals("new", ignoreCase = true))
+        if (isQuickNew) {
+            quickCreateFlow.value = true
+            intent.removeExtra(EXTRA_QUICK_CREATE_MAP)
+            return
+        }
+        parseMindFlowDeepLink(uri)?.let { deepLinkFlow.value = it }
+    }
+
     /**
      * Parses `mindflow://map/{mapId}/node/{nodeId}` deep links into (mapId, nodeId).
      */
@@ -196,5 +217,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val BACKGROUND_LOCK_GRACE_MS = 20_000L
+        const val URI_NEW_MAP = "mindflow://new"
+        const val EXTRA_QUICK_CREATE_MAP = "extra_quick_create_map"
     }
 }

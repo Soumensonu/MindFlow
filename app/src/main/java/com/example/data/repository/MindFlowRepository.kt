@@ -19,6 +19,7 @@ import com.example.domain.ai.ParsedMindMapDocument
 import com.example.domain.ai.ParsedMindNode
 import com.example.domain.content.NodeTagsCodec
 import com.example.domain.export.MarkdownExporter
+import com.example.domain.export.MindMapXmlCodec
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodeGeometry
 import com.example.domain.layout.NodePalette
@@ -61,6 +62,7 @@ data class MapExportData(
 class MindFlowRepository(
     private val database: MindFlowDatabase,
     private val themePreferences: ThemePreferences,
+    private val onMapsChanged: (() -> Unit)? = null,
 ) {
     private val mapDao = database.mindMapDao()
     private val nodeDao = database.nodeDao()
@@ -221,6 +223,38 @@ class MindFlowRepository(
         }
     }
 
+    suspend fun updateNodeVoiceNote(
+        mapId: Long,
+        nodeId: Long,
+        voiceNotePath: String?,
+        voiceNoteDurationMs: Long,
+    ) {
+        database.withTransaction {
+            val node = nodeDao.getNodeById(nodeId) ?: return@withTransaction
+            nodeDao.updateNode(
+                node.copy(
+                    voiceNotePath = voiceNotePath,
+                    voiceNoteDurationMs = if (voiceNotePath.isNullOrBlank()) 0L else voiceNoteDurationMs.coerceAtLeast(0L),
+                )
+            )
+            mapDao.touchMap(mapId, System.currentTimeMillis())
+        }
+    }
+
+    suspend fun updateNodeReminder(
+        mapId: Long,
+        nodeId: Long,
+        reminderAtMs: Long?,
+    ) {
+        database.withTransaction {
+            val node = nodeDao.getNodeById(nodeId) ?: return@withTransaction
+            nodeDao.updateNode(
+                node.copy(reminderAtMs = reminderAtMs?.takeIf { it > 0L })
+            )
+            mapDao.touchMap(mapId, System.currentTimeMillis())
+        }
+    }
+
     suspend fun replaceTextInMap(
         mapId: Long,
         query: String,
@@ -350,6 +384,7 @@ class MindFlowRepository(
             }
         }
         themePreferences.markWelcomeMapSeeded()
+        onMapsChanged?.invoke()
     }
 
     suspend fun createMapWithRoot(title: String, folderId: Long? = null): Long {
@@ -383,21 +418,24 @@ class MindFlowRepository(
                 )
             )
             mapId
-        }
+        }.also { onMapsChanged?.invoke() }
     }
 
     suspend fun renameMap(mapId: Long, newTitle: String) {
         val clean = newTitle.trim()
         if (clean.isEmpty()) return
         mapDao.renameMap(mapId, clean, System.currentTimeMillis())
+        onMapsChanged?.invoke()
     }
 
     suspend fun togglePinned(map: MindMapEntity) {
         mapDao.updatePinned(map.id, !map.isPinned, System.currentTimeMillis())
+        onMapsChanged?.invoke()
     }
 
     suspend fun deleteMap(mapId: Long) {
         mapDao.deleteMapById(mapId)
+        onMapsChanged?.invoke()
     }
 
     suspend fun duplicateMap(sourceMapId: Long): Long? {
@@ -461,7 +499,7 @@ class MindFlowRepository(
                 linkDao.insertLinks(newLinks)
             }
             newMapId
-        }
+        }?.also { onMapsChanged?.invoke() }
     }
 
     suspend fun addFloatingNode(
@@ -1144,7 +1182,7 @@ class MindFlowRepository(
             val arranged = TreeLayoutEngine.arrange(allNodes, finalLayout)
             nodeDao.updateNodes(arranged)
             mapId
-        }
+        }.also { onMapsChanged?.invoke() }
     }
 
     suspend fun importBranchUnderNode(
@@ -1320,5 +1358,198 @@ class MindFlowRepository(
             checklistItems = data.checklistItems,
             links = data.links,
         )
+    }
+
+    suspend fun buildMapOpml(mapId: Long): String? = withContext(Dispatchers.Default) {
+        val data = getMapExportData(mapId) ?: return@withContext null
+        MindMapXmlCodec.exportOpml(
+            map = data.map,
+            nodes = data.nodes,
+            checklistItems = data.checklistItems,
+        )
+    }
+
+    suspend fun buildMapFreeMind(mapId: Long): String? = withContext(Dispatchers.Default) {
+        val data = getMapExportData(mapId) ?: return@withContext null
+        MindMapXmlCodec.exportFreeMind(
+            map = data.map,
+            nodes = data.nodes,
+            checklistItems = data.checklistItems,
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Group 8: Global Search & Multi-Select Bulk Node Actions
+    // -------------------------------------------------------------------------
+    suspend fun searchNodesAcrossMaps(query: String): List<NodeEntity> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+        nodeDao.searchNodesAcrossMaps(clean)
+    }
+
+    suspend fun addOrRemoveTagBatch(
+        mapId: Long,
+        nodeIds: Collection<Long>,
+        rawTag: String,
+        add: Boolean,
+    ): Int {
+        val cleanTag = rawTag.trim().removePrefix("#").trim()
+        if (cleanTag.isEmpty() || nodeIds.isEmpty()) return 0
+        val idSet = nodeIds.toSet()
+        return database.withTransaction {
+            val nodes = nodeDao.getNodesForMap(mapId).filter { it.id in idSet }
+            val updated = mutableListOf<NodeEntity>()
+            for (node in nodes) {
+                val current = NodeTagsCodec.decode(node.tagsJson).toMutableList()
+                val changed = if (add) {
+                    if (current.any { it.equals(cleanTag, ignoreCase = true) }) false
+                    else current.add(cleanTag)
+                } else {
+                    current.removeAll { it.equals(cleanTag, ignoreCase = true) }
+                }
+                if (changed) {
+                    updated.add(node.copy(tagsJson = NodeTagsCodec.encode(current)))
+                }
+            }
+            if (updated.isNotEmpty()) {
+                nodeDao.updateNodes(updated)
+                mapDao.touchMap(mapId, System.currentTimeMillis())
+            }
+            updated.size
+        }
+    }
+
+    suspend fun moveNodesUnderParent(
+        mapId: Long,
+        nodeIds: Collection<Long>,
+        newParentId: Long,
+        layoutType: MapLayoutType,
+        measuredSizesDp: Map<Long, WorldSizeDp>,
+    ): Int {
+        val idSet = nodeIds.toSet()
+        if (idSet.isEmpty()) return 0
+        return database.withTransaction {
+            val allNodes = nodeDao.getNodesForMap(mapId)
+            val newParent = allNodes.firstOrNull { it.id == newParentId } ?: return@withTransaction 0
+            val existingChildren = allNodes.filter { it.parentId == newParentId }
+            var nextOrder = (existingChildren.maxOfOrNull { it.orderIndex } ?: -1) + 1
+
+            // Filter out main root, self, and any node whose subtree contains newParentId (prevents cycles)
+            val movable = allNodes.filter { candidate ->
+                candidate.id in idSet &&
+                    !candidate.isMainRoot &&
+                    candidate.id != newParentId &&
+                    candidate.parentId != newParentId &&
+                    newParentId !in NodeGeometry.computeSubtreeIds(candidate.id, allNodes)
+            }
+            if (movable.isEmpty()) return@withTransaction 0
+
+            val movableSet = movable.map { it.id }.toSet()
+            // Keep only top-most selected roots so parent+child selected together remain nested
+            val topMovable = movable.filter { it.parentId == null || it.parentId !in movableSet }
+            val updatedList = topMovable.map { node ->
+                node.copy(
+                    parentId = newParentId,
+                    isFloating = false,
+                    orderIndex = nextOrder++,
+                )
+            }.toMutableList()
+            if (newParent.isCollapsed) {
+                updatedList.add(newParent.copy(isCollapsed = false))
+            }
+            nodeDao.updateNodes(updatedList)
+            val after = nodeDao.getNodesForMap(mapId)
+            val arranged = TreeLayoutEngine.arrange(after, layoutType, measuredSizesDp)
+            nodeDao.updateNodes(arranged)
+            mapDao.touchMap(mapId, System.currentTimeMillis())
+            topMovable.size
+        }
+    }
+
+    suspend fun duplicateSelectedSubtrees(
+        mapId: Long,
+        nodeIds: Collection<Long>,
+        layoutType: MapLayoutType,
+        measuredSizesDp: Map<Long, WorldSizeDp>,
+    ): List<Long> {
+        val idSet = nodeIds.toSet()
+        if (idSet.isEmpty()) return emptyList()
+        return database.withTransaction {
+            val allNodes = nodeDao.getNodesForMap(mapId)
+            val allChecklists = checklistDao.getChecklistItemsForMap(mapId)
+            val allLinks = linkDao.getLinksForMap(mapId)
+
+            val selectedNonRoot = allNodes.filter { it.id in idSet && !it.isMainRoot }
+            if (selectedNonRoot.isEmpty()) return@withTransaction emptyList()
+
+            // Collect top-most roots among selected nodes to avoid double-cloning nested selections
+            val allSelectedDescendants = mutableSetOf<Long>()
+            for (n in selectedNonRoot) {
+                val kids = NodeGeometry.computeSubtreeIds(n.id, allNodes).filter { it != n.id }
+                allSelectedDescendants.addAll(kids)
+            }
+            val topRoots = selectedNonRoot.filter { it.id !in allSelectedDescendants }
+            val childrenByParent = allNodes.groupBy { it.parentId }
+
+            val oldToNewId = mutableMapOf<Long, Long>()
+            val newTopIds = mutableListOf<Long>()
+            val checklistBatch = mutableListOf<NodeChecklistItemEntity>()
+
+            suspend fun cloneSubtree(node: NodeEntity, targetParentId: Long?, orderIndex: Int, isTop: Boolean) {
+                val newId = nodeDao.insertNode(
+                    node.copy(
+                        id = 0L,
+                        parentId = targetParentId,
+                        text = if (isTop) "${node.text} (Copy)" else node.text,
+                        posX = if (node.isFloating && isTop) node.posX + 48f else node.posX,
+                        posY = if (node.isFloating && isTop) node.posY + 48f else node.posY,
+                        orderIndex = orderIndex,
+                        // Clear reminder timestamp on duplicates to avoid duplicate alarm notifications
+                        reminderAtMs = null,
+                    )
+                )
+                oldToNewId[node.id] = newId
+                if (isTop) newTopIds.add(newId)
+                allChecklists
+                    .filter { it.nodeId == node.id }
+                    .forEach { item -> checklistBatch.add(item.copy(id = 0L, nodeId = newId)) }
+                childrenByParent[node.id].orEmpty()
+                    .sortedWith(compareBy<NodeEntity> { it.orderIndex }.thenBy { it.id })
+                    .forEachIndexed { idx, child ->
+                        cloneSubtree(child, newId, idx, isTop = false)
+                    }
+            }
+
+            topRoots.forEachIndexed { idx, rootNode ->
+                val siblingMax = allNodes
+                    .filter { it.parentId == rootNode.parentId }
+                    .maxOfOrNull { it.orderIndex } ?: 0
+                cloneSubtree(
+                    node = rootNode,
+                    targetParentId = rootNode.parentId,
+                    orderIndex = siblingMax + 1 + idx,
+                    isTop = true,
+                )
+            }
+
+            if (checklistBatch.isNotEmpty()) {
+                checklistDao.insertItems(checklistBatch)
+            }
+            val newLinks = allLinks.mapNotNull { link ->
+                val fromId = oldToNewId[link.fromNodeId] ?: return@mapNotNull null
+                val toId = oldToNewId[link.toNodeId] ?: return@mapNotNull null
+                if (fromId == toId) return@mapNotNull null
+                link.copy(id = 0L, mapId = mapId, fromNodeId = fromId, toNodeId = toId)
+            }
+            if (newLinks.isNotEmpty()) {
+                linkDao.insertLinks(newLinks)
+            }
+
+            val after = nodeDao.getNodesForMap(mapId)
+            val arranged = TreeLayoutEngine.arrange(after, layoutType, measuredSizesDp)
+            nodeDao.updateNodes(arranged)
+            mapDao.touchMap(mapId, System.currentTimeMillis())
+            newTopIds
+        }
     }
 }

@@ -48,11 +48,19 @@ data class NodeEntity(
     val numericUnit: String = "",
     val linkedMapId: Long? = null,
     val linkedNodeId: Long? = null,
+    val voiceNotePath: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val voiceNoteDurationMs: Long = 0L,
+    val reminderAtMs: Long? = null,
 ) {
     /** True only for the primary Root node (excludes standalone Floating Nodes). */
     val isMainRoot: Boolean get() = parentId == null && !isFloating
 
     val hasInterMapLink: Boolean get() = linkedMapId != null && linkedNodeId != null
+
+    val hasVoiceNote: Boolean get() = !voiceNotePath.isNullOrBlank()
+
+    val hasReminder: Boolean get() = reminderAtMs != null && reminderAtMs > 0L
 
     val interMapDeepLinkUri: String?
         get() = if (linkedMapId != null && linkedNodeId != null) {

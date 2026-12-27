@@ -42,6 +42,8 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -307,7 +309,7 @@ private fun OutlineRowCard(
                                     val clean = node.text.replace("\n", " ")
                                     if (node.iconEmoji.isNotBlank()) "${node.iconEmoji} $clean" else clean
                                 }
-                                Text(
+                                LatexRichText(
                                     text = displayTitle,
                                     style = if (isMainRoot) {
                                         MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
@@ -315,8 +317,6 @@ private fun OutlineRowCard(
                                         MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
                                     },
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (isMainRoot) {
@@ -340,8 +340,10 @@ private fun OutlineRowCard(
                                 }
                             }
 
-                            // Compact metadata row: tag dots + checklist ratio + progress bar
-                            if (row.tags.isNotEmpty() || row.progress.hasAnyProgress || node.note.isNotBlank()) {
+                            // Compact metadata row: tag dots + voice/reminder + checklist ratio + progress bar
+                            if (row.tags.isNotEmpty() || row.progress.hasAnyProgress || node.note.isNotBlank() ||
+                                node.hasVoiceNote || node.hasReminder
+                            ) {
                                 Spacer(modifier = Modifier.height(5.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -353,6 +355,22 @@ private fun OutlineRowCard(
                                                 .size(7.dp)
                                                 .clip(CircleShape)
                                                 .background(NodeTagsCodec.tagColor(tag)),
+                                        )
+                                    }
+                                    if (node.hasVoiceNote) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Mic,
+                                            contentDescription = stringResource(R.string.cd_has_voice_note),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                    if (node.hasReminder) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.NotificationsActive,
+                                            contentDescription = stringResource(R.string.cd_has_reminder),
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(13.dp),
                                         )
                                     }
                                     if (row.progress.hasOwnTasks) {

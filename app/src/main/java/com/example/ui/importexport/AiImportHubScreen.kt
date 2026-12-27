@@ -117,7 +117,7 @@ fun AiImportHubScreen(
     val clipboardEmptyMsg = stringResource(R.string.ai_hub_clipboard_empty)
     val fileErrorMsg = stringResource(R.string.ai_hub_file_error)
 
-    val openJsonLauncher = rememberLauncherForActivityResult(
+    val openFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
@@ -390,7 +390,7 @@ fun AiImportHubScreen(
                         )
                         AssistChip(
                             onClick = {
-                                openJsonLauncher.launch(
+                                openFileLauncher.launch(
                                     arrayOf("application/json", "text/plain", "*/*")
                                 )
                             },
@@ -403,6 +403,29 @@ fun AiImportHubScreen(
                                 )
                             },
                             modifier = Modifier.testTag("load_json_file_chip"),
+                        )
+                        AssistChip(
+                            onClick = {
+                                openFileLauncher.launch(
+                                    arrayOf(
+                                        "text/xml",
+                                        "application/xml",
+                                        "text/x-opml",
+                                        "application/x-freemind",
+                                        "text/plain",
+                                        "*/*",
+                                    )
+                                )
+                            },
+                            label = { Text(stringResource(R.string.ai_hub_load_xml)) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.AccountTree,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            modifier = Modifier.testTag("load_xml_file_chip"),
                         )
                         if (uiState.rawJson.isNotEmpty()) {
                             AssistChip(
@@ -469,7 +492,7 @@ fun AiImportHubScreen(
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
-                                        text = "Validating JSON structure…",
+                                        text = stringResource(R.string.ai_hub_validating),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -691,7 +714,11 @@ private fun ValidationValidCard(document: ParsedMindMapDocument) {
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.ai_hub_valid_badge),
+                    text = if (document.sourceFormat == "JSON") {
+                        stringResource(R.string.ai_hub_valid_badge)
+                    } else {
+                        stringResource(R.string.ai_hub_valid_xml_badge, document.sourceFormat)
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = successColor,
                     modifier = Modifier.weight(1f),

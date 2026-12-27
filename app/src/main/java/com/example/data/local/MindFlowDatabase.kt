@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FolderEntity::class,
         NodeGroupEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class MindFlowDatabase : RoomDatabase() {
@@ -138,6 +138,18 @@ abstract class MindFlowDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration from Group 6/7A schema (v4) to Group 7B schema (v5).
+         * Adds voice note attachment and reminder timestamp columns to nodes.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `voiceNotePath` TEXT")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `voiceNoteDurationMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `reminderAtMs` INTEGER")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MindFlowDatabase? = null
 
@@ -148,7 +160,7 @@ abstract class MindFlowDatabase : RoomDatabase() {
                     MindFlowDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

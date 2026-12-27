@@ -25,6 +25,13 @@ data class GeminiModelInfo(
     val displayName: String,
 )
 
+data class AiQuizQuestion(
+    val question: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String,
+)
+
 sealed interface GeminiResult<out T> {
     data class Success<T>(val data: T) : GeminiResult<T>
     data class Error(
@@ -42,6 +49,9 @@ class GeminiApiClient(
     private val context: Context,
     private val configStorage: AiConfigStorage,
 ) {
+    fun hasApiKey(): Boolean = configStorage.getApiKey().isNotBlank()
+
+    fun getConfiguredModel(): String = configStorage.getModel().trim().removePrefix("models/").trim()
     suspend fun generateMindMapJson(
         topicOrNotes: String,
         mode: AiPromptMode = AiPromptMode.STANDARD,
@@ -134,6 +144,85 @@ $branchOutline
         """.trimIndent()
 
         return callGenerateContent(prompt = prompt, expectJson = false, temperature = 0.35)
+    }
+
+    /**
+     * Generates 5–10 multiple-choice quiz questions strictly from the active mind map outline
+     * using the exact dynamically saved Gemini model ID and 60s HTTP timeouts.
+     */
+    suspend fun generateQuizQuestions(
+        mapTitle: String,
+        mapOutline: String,
+        questionCount: Int = 7,
+    ): GeminiResult<List<AiQuizQuestion>> {
+        val count = questionCount.coerceIn(5, 10)
+        val prompt = """
+You are creating a study quiz based STRICTLY on the mind map content below.
+Do NOT invent facts outside the outline. Make every question clear, accurate, and useful for recall.
+
+Generate exactly $count multiple-choice questions with 4 distinct answer options each.
+Return ONLY a valid JSON object matching this exact schema:
+{
+  "questions": [
+    {
+      "question": "Clear question text",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctIndex": 0,
+      "explanation": "Short 1-sentence explanation grounded in the mind map"
+    }
+  ]
+}
+
+Mind Map Title: "$mapTitle"
+Content:
+$mapOutline
+        """.trimIndent()
+
+        return when (val res = callGenerateContent(prompt = prompt, expectJson = true, temperature = 0.4)) {
+            is GeminiResult.Error -> res
+            is GeminiResult.Success -> {
+                try {
+                    val obj = JSONObject(extractJsonObject(res.data))
+                    val arr = obj.optJSONArray("questions") ?: JSONArray()
+                    val parsed = buildList {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val q = item.optString("question", "").trim()
+                            val optsArr = item.optJSONArray("options") ?: continue
+                            val opts = buildList {
+                                for (j in 0 until optsArr.length()) {
+                                    val optText = optsArr.optString(j, "").trim()
+                                    if (optText.isNotEmpty()) add(optText.take(200))
+                                }
+                            }
+                            if (q.isNotEmpty() && opts.size >= 2) {
+                                val rawIdx = item.optInt("correctIndex", 0)
+                                val safeIdx = rawIdx.coerceIn(0, opts.lastIndex)
+                                val explanation = item.optString("explanation", "")
+                                    .trim()
+                                    .ifEmpty { "Correct answer: ${opts[safeIdx]}" }
+                                    .take(400)
+                                add(
+                                    AiQuizQuestion(
+                                        question = q.take(360),
+                                        options = opts.take(4),
+                                        correctIndex = safeIdx.coerceAtMost(3),
+                                        explanation = explanation,
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (parsed.isEmpty()) {
+                        GeminiResult.Error("No valid quiz questions were returned. Please try again.")
+                    } else {
+                        GeminiResult.Success(parsed.take(10))
+                    }
+                } catch (ex: Exception) {
+                    GeminiResult.Error("Could not parse quiz JSON: ${ex.message ?: "invalid format"}")
+                }
+            }
+        }
     }
 
     /**

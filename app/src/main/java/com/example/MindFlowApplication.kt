@@ -3,12 +3,17 @@ package com.example
 import android.app.Application
 import com.example.data.local.MindFlowDatabase
 import com.example.data.media.ImageAttachmentStorage
+import com.example.data.media.VoiceNoteStorage
 import com.example.data.network.GeminiApiClient
+import com.example.data.network.GoogleDriveBackupClient
 import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.MindFlowRepository
 import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
+import com.example.data.security.DriveBackupConfigStorage
+import com.example.domain.backup.MapSafetySnapshotStorage
 import com.example.domain.backup.MindFlowBackupManager
+import com.example.widget.MindFlowWidgetProvider
 
 class AppContainer(application: Application) {
     val database: MindFlowDatabase by lazy {
@@ -20,6 +25,12 @@ class AppContainer(application: Application) {
     val imageStorage: ImageAttachmentStorage by lazy {
         ImageAttachmentStorage(application)
     }
+    val voiceNoteStorage: VoiceNoteStorage by lazy {
+        VoiceNoteStorage(application)
+    }
+    val safetySnapshotStorage: MapSafetySnapshotStorage by lazy {
+        MapSafetySnapshotStorage(application)
+    }
     val appLockManager: AppLockManager by lazy {
         AppLockManager(application)
     }
@@ -29,11 +40,21 @@ class AppContainer(application: Application) {
     val geminiApiClient: GeminiApiClient by lazy {
         GeminiApiClient(application, aiConfigStorage)
     }
+    val driveBackupConfigStorage: DriveBackupConfigStorage by lazy {
+        DriveBackupConfigStorage(application)
+    }
+    val driveBackupClient: GoogleDriveBackupClient by lazy {
+        GoogleDriveBackupClient(application, driveBackupConfigStorage)
+    }
     val backupManager: MindFlowBackupManager by lazy {
-        MindFlowBackupManager(database, imageStorage)
+        MindFlowBackupManager(database, imageStorage, voiceNoteStorage, themePreferences)
     }
     val repository: MindFlowRepository by lazy {
-        MindFlowRepository(database, themePreferences)
+        MindFlowRepository(
+            database = database,
+            themePreferences = themePreferences,
+            onMapsChanged = { MindFlowWidgetProvider.requestRefresh(application) },
+        )
     }
 }
 

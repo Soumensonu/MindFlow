@@ -17,9 +17,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.RoundedCorner
@@ -193,10 +196,14 @@ fun MultiSelectContextualToolbar(
     canDeleteAny: Boolean,
     onColor: () -> Unit,
     onShape: () -> Unit,
+    onTag: () -> Unit,
+    onMove: () -> Unit,
+    onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val extras = MindFlowTheme.extras
+    val scrollState = rememberScrollState()
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -210,8 +217,10 @@ fun MultiSelectContextualToolbar(
             .testTag("multiselect_contextual_toolbar"),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .horizontalScroll(scrollState)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ToolbarActionButton(
@@ -229,6 +238,30 @@ fun MultiSelectContextualToolbar(
                 tint = MaterialTheme.colorScheme.onSurface,
                 onClick = onShape,
                 testTag = "batch_toolbar_shape",
+            )
+            ToolbarActionButton(
+                icon = Icons.Outlined.Label,
+                label = stringResource(R.string.action_tag),
+                enabled = selectedCount > 0,
+                tint = MaterialTheme.colorScheme.secondary,
+                onClick = onTag,
+                testTag = "batch_toolbar_tag",
+            )
+            ToolbarActionButton(
+                icon = Icons.Outlined.DriveFileMove,
+                label = stringResource(R.string.action_move),
+                enabled = canDeleteAny,
+                tint = MaterialTheme.colorScheme.onSurface,
+                onClick = onMove,
+                testTag = "batch_toolbar_move",
+            )
+            ToolbarActionButton(
+                icon = Icons.Outlined.ContentCopy,
+                label = stringResource(R.string.action_duplicate),
+                enabled = canDeleteAny,
+                tint = MaterialTheme.colorScheme.onSurface,
+                onClick = onDuplicate,
+                testTag = "batch_toolbar_duplicate",
             )
             ToolbarActionButton(
                 icon = Icons.Outlined.Delete,

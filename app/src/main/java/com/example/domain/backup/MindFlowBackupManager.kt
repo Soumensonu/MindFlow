@@ -8,8 +8,15 @@ import com.example.data.local.NodeChecklistItemEntity
 import com.example.data.local.NodeEntity
 import com.example.data.local.NodeGroupEntity
 import com.example.data.local.NodeLinkEntity
+import com.example.data.local.NodeShape
 import com.example.data.media.ImageAttachmentStorage
+import com.example.data.media.VoiceNoteStorage
+import com.example.data.preferences.AppLanguage
+import com.example.data.preferences.ThemeMode
+import com.example.data.preferences.ThemePreferences
+import com.example.domain.layout.MapLayoutType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -61,6 +68,8 @@ data class BackupRestoreSummary(
 class MindFlowBackupManager(
     private val database: MindFlowDatabase,
     private val imageStorage: ImageAttachmentStorage,
+    private val voiceNoteStorage: VoiceNoteStorage? = null,
+    private val themePreferences: ThemePreferences? = null,
 ) {
     private val folderDao = database.folderDao()
     private val mapDao = database.mindMapDao()
@@ -91,7 +100,7 @@ class MindFlowBackupManager(
                 )
             }
 
-            // Deduplicate & map existing local image files to clean archive names under images/
+            // Deduplicate & map existing local image & audio files to clean archive names
             val archiveNameByPath = mutableMapOf<String, String>()
             val imageFilesToWrite = mutableListOf<Pair<String, File>>()
             var imgIdx = 0
@@ -106,11 +115,37 @@ class MindFlowBackupManager(
                     imageFilesToWrite.add(safeName to file)
                 }
             }
+            val voiceArchiveByPath = mutableMapOf<String, String>()
+            val voiceFilesToWrite = mutableListOf<Pair<String, File>>()
+            var voiceIdx = 0
+            nodes.forEach { node ->
+                val p = node.voiceNotePath ?: return@forEach
+                if (p in voiceArchiveByPath) return@forEach
+                val file = File(p)
+                if (file.exists() && file.isFile) {
+                    val ext = file.extension.lowercase().replace(Regex("[^a-z0-9]"), "").ifEmpty { "m4a" }
+                    val safeName = "audio/voice_${voiceIdx++}.$ext"
+                    voiceArchiveByPath[p] = safeName
+                    voiceFilesToWrite.add(safeName to file)
+                }
+            }
+
+            val settingsSnapshot = themePreferences?.settingsFlow?.first()
 
             val manifest = JSONObject().apply {
                 put("format", BACKUP_FORMAT_TAG)
                 put("version", BACKUP_FORMAT_VERSION)
                 put("createdAt", System.currentTimeMillis())
+
+                if (settingsSnapshot != null) {
+                    put("settings", JSONObject().apply {
+                        put("themeMode", settingsSnapshot.themeMode.storageKey)
+                        put("defaultLayout", settingsSnapshot.defaultLayout.storageKey)
+                        put("showDotGrid", settingsSnapshot.showDotGrid)
+                        put("defaultNodeShape", settingsSnapshot.defaultNodeShape.storageKey)
+                        put("language", settingsSnapshot.language.code)
+                    })
+                }
 
                 put("folders", JSONArray().apply {
                     folders.forEach { f ->
@@ -165,6 +200,9 @@ class MindFlowBackupManager(
                             put("numericUnit", n.numericUnit)
                             if (n.linkedMapId != null) put("linkedMapId", n.linkedMapId)
                             if (n.linkedNodeId != null) put("linkedNodeId", n.linkedNodeId)
+                            n.voiceNotePath?.let { voiceArchiveByPath[it] }?.let { put("voiceArchiveName", it) }
+                            if (n.voiceNoteDurationMs > 0L) put("voiceNoteDurationMs", n.voiceNoteDurationMs)
+                            if (n.reminderAtMs != null && n.reminderAtMs > 0L) put("reminderAtMs", n.reminderAtMs)
                         })
                     }
                 })
@@ -218,6 +256,11 @@ class MindFlowBackupManager(
                     file.inputStream().use { input -> input.copyTo(zip) }
                     zip.closeEntry()
                 }
+                voiceFilesToWrite.forEach { (archiveName, file) ->
+                    zip.putNextEntry(ZipEntry(archiveName))
+                    file.inputStream().use { input -> input.copyTo(zip) }
+                    zip.closeEntry()
+                }
                 zip.finish()
             }
 
@@ -265,6 +308,12 @@ class MindFlowBackupManager(
                                 val fileNameOnly = File(safeName).name
                                 if (fileNameOnly.isNotEmpty()) {
                                     imageBytesMap["images/$fileNameOnly"] = bytes
+                                }
+                            }
+                            safeName.startsWith("audio/") -> {
+                                val fileNameOnly = File(safeName).name
+                                if (fileNameOnly.isNotEmpty()) {
+                                    imageBytesMap["audio/$fileNameOnly"] = bytes
                                 }
                             }
                         }
@@ -326,11 +375,15 @@ class MindFlowBackupManager(
         val linksArr = manifest.optJSONArray("links") ?: JSONArray()
         val groupsArr = manifest.optJSONArray("groups") ?: JSONArray()
 
-        // First write restored image files with fresh UUID names into internal filesDir/mindflow_images/
+        // First write restored image & audio files with fresh UUID names into internal storage
         val newPathByArchiveName = mutableMapOf<String, String>()
         preview.imageBytesByArchiveName.forEach { (archiveName, bytes) ->
-            val ext = File(archiveName).extension.ifEmpty { "jpg" }
-            val savedPath = imageStorage.saveRestoredImageBytes(ext, bytes)
+            val ext = File(archiveName).extension.ifEmpty { if (archiveName.startsWith("audio/")) "m4a" else "jpg" }
+            val savedPath = if (archiveName.startsWith("audio/")) {
+                voiceNoteStorage?.saveRestoredVoiceBytes(ext, bytes)
+            } else {
+                imageStorage.saveRestoredImageBytes(ext, bytes)
+            }
             if (savedPath != null) {
                 newPathByArchiveName[archiveName] = savedPath
             }
@@ -403,6 +456,10 @@ class MindFlowBackupManager(
                 val numericVal = if (n.has("numericValue") && !n.isNull("numericValue")) n.optDouble("numericValue") else null
                 val oldLinkedMap = if (n.has("linkedMapId") && !n.isNull("linkedMapId")) n.optLong("linkedMapId") else null
                 val oldLinkedNode = if (n.has("linkedNodeId") && !n.isNull("linkedNodeId")) n.optLong("linkedNodeId") else null
+                val voiceArchive = n.optString("voiceArchiveName", "").takeIf { it.isNotEmpty() }
+                val restoredVoicePath = voiceArchive?.let { newPathByArchiveName[it] }
+                val voiceDuration = n.optLong("voiceNoteDurationMs", 0L).coerceAtLeast(0L)
+                val reminderAt = if (n.has("reminderAtMs") && !n.isNull("reminderAtMs")) n.optLong("reminderAtMs").takeIf { it > 0L } else null
 
                 rawNodes.add(
                     RawNodeRecord(
@@ -431,6 +488,9 @@ class MindFlowBackupManager(
                             tagsJson = n.optString("tagsJson", "[]"),
                             numericValue = numericVal,
                             numericUnit = n.optString("numericUnit", ""),
+                            voiceNotePath = restoredVoicePath,
+                            voiceNoteDurationMs = if (restoredVoicePath != null) voiceDuration else 0L,
+                            reminderAtMs = reminderAt,
                         ),
                     )
                 )
@@ -544,6 +604,19 @@ class MindFlowBackupManager(
                 nodeCount = nodeIdMap.size,
                 imageCount = newPathByArchiveName.size,
             )
+        }.also {
+            val settingsObj = manifest.optJSONObject("settings")
+            if (settingsObj != null && themePreferences != null) {
+                runCatching {
+                    themePreferences.setThemeMode(ThemeMode.fromKey(settingsObj.optString("themeMode")))
+                    themePreferences.setDefaultLayout(MapLayoutType.fromKey(settingsObj.optString("defaultLayout")))
+                    if (settingsObj.has("showDotGrid")) {
+                        themePreferences.setShowDotGrid(settingsObj.optBoolean("showDotGrid", true))
+                    }
+                    themePreferences.setDefaultNodeShape(NodeShape.fromKey(settingsObj.optString("defaultNodeShape")))
+                    themePreferences.setLanguage(AppLanguage.fromCode(settingsObj.optString("language")))
+                }
+            }
         }
     }
 
