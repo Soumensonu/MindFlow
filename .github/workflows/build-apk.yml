@@ -1,0 +1,147 @@
+name: Build & Auto-Release MindFlow APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-main
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Compute unique version automatically
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          git fetch --tags --force || true
+
+          VERSION_CODE=$((100 + RUN_NUMBER))
+          MAJOR=1
+          MINOR=2
+          PATCH="$RUN_NUMBER"
+
+          LATEST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)
+          if [ -n "$LATEST_TAG" ]; then
+            CLEAN_TAG="${LATEST_TAG#v}"
+            IFS='.' read -r T_MAJ T_MIN T_PAT <<< "$CLEAN_TAG"
+            if [[ "$T_MAJ" =~ ^[0-9]+$ ]] && [[ "$T_MIN" =~ ^[0-9]+$ ]] && [[ "$T_PAT" =~ ^[0-9]+$ ]]; then
+              MAJOR="$T_MAJ"
+              MINOR="$T_MIN"
+              NEXT_PATCH=$((T_PAT + 1))
+              if [ "$NEXT_PATCH" -gt "$PATCH" ] || [ "$MAJOR" -ne 1 ] || [ "$MINOR" -ne 2 ]; then
+                PATCH="$NEXT_PATCH"
+              fi
+            fi
+          fi
+
+          VERSION_NAME="${MAJOR}.${MINOR}.${PATCH}"
+          while git rev-parse "v${VERSION_NAME}" >/dev/null 2>&1; do
+            PATCH=$((PATCH + 1))
+            VERSION_NAME="${MAJOR}.${MINOR}.${PATCH}"
+          done
+
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Computed MindFlow v${VERSION_NAME} (versionCode: ${VERSION_CODE})"
+
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/app/my-upload-key.jks"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            {
+              echo "KEYSTORE_PATH=${KEYSTORE_FILE}"
+              echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD}"
+              echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "Using repository release keystore secret."
+          else
+            echo "::warning::KEYSTORE_BASE64 or STORE/KEYSTORE_PASSWORD secret not set. Generating a temporary ephemeral signing key so the APK still builds cleanly (configure secrets for consistent OTA updates)."
+            TEMP_PASS=$(openssl rand -hex 16)
+            echo "::add-mask::${TEMP_PASS}"
+            keytool -genkeypair -noprompt \
+              -keystore "$KEYSTORE_FILE" \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$TEMP_PASS" \
+              -keypass "$TEMP_PASS" \
+              -dname "CN=MindFlow CI, OU=Build, O=MindFlow, L=NA, ST=NA, C=US"
+            {
+              echo "KEYSTORE_PATH=${KEYSTORE_FILE}"
+              echo "STORE_PASSWORD=${TEMP_PASS}"
+              echo "KEY_PASSWORD=${TEMP_PASS}"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build Release APK
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          ./gradlew assembleRelease \
+            -PappVersionCode="${VERSION_CODE}" \
+            -PappVersionName="${VERSION_NAME}" \
+            --no-daemon
+
+      - name: Rename Release APK
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "Error: Expected release APK not found at ${APK_PATH}"
+            exit 1
+          fi
+          cp "$APK_PATH" "MindFlow-v${VERSION_NAME}.apk"
+
+      - name: Cleanup Keystore
+        if: always()
+        run: rm -f "${GITHUB_WORKSPACE}/app/my-upload-key.jks"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MindFlow-v${{ steps.version.outputs.version_name }}
+          path: MindFlow-v${{ steps.version.outputs.version_name }}.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version_name }}
+          name: MindFlow v${{ steps.version.outputs.version_name }}
+          files: MindFlow-v${{ steps.version.outputs.version_name }}.apk
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          generate_release_notes: true
