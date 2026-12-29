@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +44,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.layout.MapLayoutType
 import com.example.ui.theme.MindFlowTheme
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,6 +66,7 @@ fun LayoutPickerBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -214,6 +220,33 @@ private fun LayoutDiagramThumbnail(
                 pill(w * 0.16f, h * 0.76f, w * 0.26f, h * 0.20f, branchC)
                 pill(w * 0.84f, h * 0.24f, w * 0.26f, h * 0.20f, branchB)
                 pill(w * 0.84f, h * 0.76f, w * 0.26f, h * 0.20f, branchA)
+            }
+
+            MapLayoutType.FLOWER -> {
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val rx = w * 0.34f
+                val ry = h * 0.35f
+                val petalColors = listOf(branchA, branchB, branchC, branchA, branchB, branchC)
+                for (i in 0 until 6) {
+                    val angle = -PI / 2.0 + i * (2.0 * PI / 6.0)
+                    val px = cx + (cos(angle) * rx).toFloat()
+                    val py = cy + (sin(angle) * ry).toFloat()
+                    val mx = (cx + px) / 2f + (-sin(angle) * 3f).toFloat()
+                    val my = (cy + py) / 2f + (cos(angle) * 3f).toFloat()
+                    val stem = Path().apply {
+                        moveTo(cx, cy)
+                        quadraticTo(mx, my, px, py)
+                    }
+                    drawPath(stem, petalColors[i], style = stroke)
+                }
+                for (i in 0 until 6) {
+                    val angle = -PI / 2.0 + i * (2.0 * PI / 6.0)
+                    val px = cx + (cos(angle) * rx).toFloat()
+                    val py = cy + (sin(angle) * ry).toFloat()
+                    pill(px, py, w * 0.20f, h * 0.18f, petalColors[i])
+                }
+                drawCircle(color = rootColor, radius = minOf(w, h) * 0.18f, center = Offset(cx, cy))
             }
 
             MapLayoutType.ORG_CHART -> {

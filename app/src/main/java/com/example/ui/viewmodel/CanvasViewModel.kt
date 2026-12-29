@@ -852,6 +852,19 @@ class CanvasViewModel(
         }
     }
 
+    fun updateNodeNote(nodeId: Long, note: String) {
+        val existing = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
+        if (existing.note == note) return
+        updateNodeRichDetails(
+            nodeId = nodeId,
+            iconEmoji = existing.iconEmoji,
+            note = note,
+            url = existing.url,
+            tags = NodeTagsCodec.decode(existing.tagsJson),
+            imagePath = existing.imagePath,
+        )
+    }
+
     // Checklist actions
     fun addChecklistItem(nodeId: Long, text: String) {
         if (text.trim().isEmpty()) return

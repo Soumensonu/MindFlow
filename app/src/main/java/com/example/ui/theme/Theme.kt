@@ -11,6 +11,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.data.preferences.AppLanguage
 
 @Immutable
 data class MindFlowExtras(
@@ -116,15 +117,17 @@ object MindFlowTheme {
 @Composable
 fun MindFlowTheme(
     darkTheme: Boolean = true,
+    language: AppLanguage = AppLanguage.ENGLISH,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) MindFlowDarkColorScheme else MindFlowLightColorScheme
     val extras = if (darkTheme) DarkExtras else LightExtras
+    val typography = mindFlowTypographyFor(language)
 
     CompositionLocalProvider(LocalMindFlowExtras provides extras) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = MindFlowTypography,
+            typography = typography,
             shapes = MindFlowShapes,
             content = content,
         )

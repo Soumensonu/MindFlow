@@ -3,7 +3,11 @@ package com.example.domain.layout
 import androidx.compose.ui.geometry.Offset
 import com.example.data.local.NodeEntity
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sin
 
 data class BezierCurveSpec(
     val start: Offset,
@@ -86,6 +90,10 @@ object BezierAnchorHelper {
                 }
             }
 
+            MapLayoutType.FLOWER -> {
+                radialFlowerCurve(parentPos, parentSizeDp, childPos, childSizeDp, toScreen, minHandlePx)
+            }
+
             MapLayoutType.TREE_RIGHT,
             MapLayoutType.TREE_LEFT,
             MapLayoutType.RADIAL,
@@ -138,6 +146,56 @@ object BezierAnchorHelper {
             start = start,
             cp1 = Offset(start.x, start.y + direction * handle),
             cp2 = Offset(end.x, end.y - direction * handle),
+            end = end,
+        )
+    }
+
+    private fun radialFlowerCurve(
+        parentPos: WorldPoint,
+        parentSizeDp: WorldSizeDp,
+        childPos: WorldPoint,
+        childSizeDp: WorldSizeDp,
+        toScreen: (Float, Float) -> Offset,
+        minHandlePx: Float,
+    ): BezierCurveSpec {
+        val dx = childPos.x - parentPos.x
+        val dy = childPos.y - parentPos.y
+        val angle = atan2(dy.toDouble(), dx.toDouble())
+        val cosA = cos(angle).toFloat()
+        val sinA = sin(angle).toFloat()
+
+        // Ellipse border intersection along the exact ray connecting parent & child
+        fun borderRadius(size: WorldSizeDp): Float {
+            val rx = max(size.widthDp / 2f, 1f)
+            val ry = max(size.heightDp / 2f, 1f)
+            return 1f / hypot(cosA / rx, sinA / ry).coerceAtLeast(0.0001f)
+        }
+
+        val startR = borderRadius(parentSizeDp)
+        val endR = borderRadius(childSizeDp)
+        val start = toScreen(parentPos.x + cosA * startR, parentPos.y + sinA * startR)
+        val end = toScreen(childPos.x - cosA * endR, childPos.y - sinA * endR)
+
+        val segDx = end.x - start.x
+        val segDy = end.y - start.y
+        val segLen = hypot(segDx, segDy).coerceAtLeast(1f)
+        val handle = max(segLen * 0.38f, minHandlePx * 0.72f)
+        // Subtle organic perpendicular bow gives connectors a smooth petal-stem silhouette
+        val nx = -segDy / segLen
+        val ny = segDx / segLen
+        val bow = (segLen * 0.08f).coerceAtMost(24f)
+        val sign = if ((parentPos.x + childPos.y) >= 0f) 1f else -1f
+
+        return BezierCurveSpec(
+            start = start,
+            cp1 = Offset(
+                x = start.x + (segDx / segLen) * handle + nx * bow * sign,
+                y = start.y + (segDy / segLen) * handle + ny * bow * sign,
+            ),
+            cp2 = Offset(
+                x = end.x - (segDx / segLen) * handle - nx * bow * 0.35f * sign,
+                y = end.y - (segDy / segLen) * handle - ny * bow * 0.35f * sign,
+            ),
             end = end,
         )
     }

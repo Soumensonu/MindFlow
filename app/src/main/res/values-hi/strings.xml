@@ -447,4 +447,11 @@
     <string name="templates_empty_subtitle">कोई अन्य शब्द आज़माएं या श्रेणी फ़िल्टर साफ़ करें।</string>
     <string name="templates_reset_filters">फ़िल्टर हटाएं</string>
     <string name="template_create_map_button">मैप बनाएं</string>
+
+    <!-- Group 13: Quick Note Access & Polish -->
+    <string name="action_note">नोट</string>
+    <string name="quick_note_title">शाखा नोट</string>
+    <string name="quick_note_placeholder">इस शाखा के लिए विवरण, विचार या रिमाइंडर लिखें…</string>
+    <string name="quick_note_clear">नोट हटाएं</string>
+    <string name="cd_node_has_note">इस नोड में एक नोट है</string>
 </resources>

@@ -175,6 +175,7 @@ fun CanvasScreen(
     var showRenameMapDialog by remember { mutableStateOf(false) }
     var showLayoutPicker by remember { mutableStateOf(false) }
     var nodeToEditText by remember { mutableStateOf<NodeEntity?>(null) }
+    var noteTargetNode by remember { mutableStateOf<NodeEntity?>(null) }
     var detailsTargetNodeId by remember { mutableStateOf<Long?>(null) }
     var editingLink by remember { mutableStateOf<NodeLinkEntity?>(null) }
     var fullscreenImagePath by remember { mutableStateOf<String?>(null) }
@@ -836,10 +837,12 @@ fun CanvasScreen(
                     isStandaloneNode = node.parentId == null,
                     hasChildren = node.id in uiState.nodeIdsWithChildren,
                     isCollapsed = node.isCollapsed,
+                    hasNote = node.note.isNotBlank(),
                     isLayoutLocked = uiState.isLayoutLocked,
                     onAddChild = viewModel::addChildToSelected,
                     onAddSibling = viewModel::addSiblingToSelected,
                     onEdit = { nodeToEditText = node },
+                    onNote = { noteTargetNode = node },
                     onDetails = { detailsTargetNodeId = node.id },
                     onAiExpand = { aiExpandTargetNode = node },
                     onFindGaps = { triggerFindGaps(node.id, AiChatScope.SELECTED_NODE) },
@@ -947,6 +950,18 @@ fun CanvasScreen(
             onConfirm = { newText ->
                 nodeToEditText = null
                 viewModel.updateNodeText(target.id, newText)
+            },
+        )
+    }
+
+    noteTargetNode?.let { target ->
+        QuickNoteDialog(
+            nodeTitle = target.text,
+            initialNote = target.note,
+            onDismiss = { noteTargetNode = null },
+            onSave = { newNote ->
+                noteTargetNode = null
+                viewModel.updateNodeNote(target.id, newNote)
             },
         )
     }

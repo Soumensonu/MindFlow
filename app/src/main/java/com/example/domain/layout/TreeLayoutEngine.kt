@@ -1,7 +1,14 @@
 package com.example.domain.layout
 
 import com.example.data.local.NodeEntity
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * Deterministic non-overlapping Multi-Layout engine supporting:
@@ -34,6 +41,7 @@ object TreeLayoutEngine {
             MapLayoutType.TREE_RIGHT -> arrangeHorizontalTree(mainNodes, measuredSizesDp, direction = 1f)
             MapLayoutType.TREE_LEFT -> arrangeHorizontalTree(mainNodes, measuredSizesDp, direction = -1f)
             MapLayoutType.RADIAL -> arrangeRadial(mainNodes, measuredSizesDp)
+            MapLayoutType.FLOWER -> arrangeFlower(mainNodes, measuredSizesDp)
             MapLayoutType.ORG_CHART -> arrangeOrgChart(mainNodes, measuredSizesDp)
             MapLayoutType.TIMELINE -> arrangeTimeline(mainNodes, measuredSizesDp)
             MapLayoutType.FISHBONE -> arrangeFishbone(mainNodes, measuredSizesDp)
@@ -226,6 +234,209 @@ object TreeLayoutEngine {
             val h = measureHeight(extraRoot, mutableSetOf())
             placeSubtree(extraRoot, -ctx.sizes.getValue(extraRoot.id).widthDp / 2f, extraY + h / 2f, 1f)
             extraY += h + FLOATING_ROOT_GAP_DP
+        }
+
+        return applyNormalizedPositions(nodes, primaryRoot.id, positions)
+    }
+
+    // -------------------------------------------------------------------------
+    // 3B. FLOWER (360° Radial petals radiating evenly around centered Root)
+    // -------------------------------------------------------------------------
+    private fun arrangeFlower(
+        nodes: List<NodeEntity>,
+        measuredSizesDp: Map<Long, WorldSizeDp>,
+    ): List<NodeEntity> {
+        val ctx = prepareTreeContext(nodes, measuredSizesDp)
+        val positions = mutableMapOf<Long, WorldPoint>()
+        val weightCache = mutableMapOf<Long, Int>()
+
+        fun leafWeight(node: NodeEntity, visiting: MutableSet<Long>): Int {
+            weightCache[node.id]?.let { return it }
+            if (!visiting.add(node.id)) return 1
+            val kids = ctx.visibleChildrenOf(node)
+            val w = if (kids.isEmpty()) 1 else kids.sumOf { leafWeight(it, visiting) }.coerceAtLeast(1)
+            visiting.remove(node.id)
+            weightCache[node.id] = w
+            return w
+        }
+
+        fun boxRadiusAlongRay(size: WorldSizeDp, angleRad: Double): Float {
+            val rx = size.widthDp / 2f
+            val ry = size.heightDp / 2f
+            val c = abs(cos(angleRad)).toFloat()
+            val s = abs(sin(angleRad)).toFloat()
+            // Smooth superellipse approximation keeps card edges clear along diagonals
+            return 1f / hypot((c / max(rx, 1f)), (s / max(ry, 1f))).coerceAtLeast(0.0001f)
+        }
+
+        val primaryRoot = ctx.roots.firstOrNull() ?: return nodes
+        val rootSize = ctx.sizes.getValue(primaryRoot.id)
+        positions[primaryRoot.id] = WorldPoint(0f, 0f)
+
+        val petals = ctx.visibleChildrenOf(primaryRoot)
+        val petalCount = petals.size
+
+        fun placeSubFan(
+            parent: NodeEntity,
+            parentPos: WorldPoint,
+            parentAngle: Double,
+            wedgeSpan: Double,
+            depth: Int,
+        ) {
+            val kids = ctx.visibleChildrenOf(parent)
+            if (kids.isEmpty()) return
+
+            val parentSize = ctx.sizes.getValue(parent.id)
+            val weights = kids.map { leafWeight(it, mutableSetOf()) }
+            val totalWeight = weights.sum().coerceAtLeast(1)
+            val maxChildDim = kids.maxOf {
+                val sz = ctx.sizes.getValue(it.id)
+                hypot(sz.widthDp, sz.heightDp) * 0.55f
+            }
+
+            // Compute comfortable fan arc bounded by this petal's sector
+            val effectiveWedge = if (kids.size == 1) 0.0 else {
+                min(wedgeSpan, kids.size * 0.52).coerceAtMost(PI * 0.85)
+            }
+            val startAngle = parentAngle - effectiveWedge / 2.0
+
+            val baseGapDp = if (depth == 1) 76f else 62f
+            val avgChildRay = kids.map {
+                boxRadiusAlongRay(ctx.sizes.getValue(it.id), parentAngle)
+            }.average().toFloat()
+            val minArcRadius = if (kids.size <= 1) 0f else {
+                val stepAngle = (effectiveWedge / kids.size).coerceAtLeast(0.18)
+                ((maxChildDim + 30f) / (2.0 * sin(stepAngle / 2.0))).toFloat()
+            }
+            val stepFromParent = max(
+                boxRadiusAlongRay(parentSize, parentAngle) + avgChildRay + baseGapDp,
+                minArcRadius * 0.55f,
+            )
+
+            var cursor = startAngle
+            kids.forEachIndexed { i, child ->
+                val childShare = effectiveWedge * (weights[i].toDouble() / totalWeight.toDouble())
+                val childAngle = if (kids.size == 1) {
+                    parentAngle
+                } else {
+                    cursor + childShare / 2.0
+                }
+                cursor += childShare
+
+                val childSize = ctx.sizes.getValue(child.id)
+                val radialOffset = max(
+                    stepFromParent,
+                    boxRadiusAlongRay(parentSize, childAngle) +
+                        boxRadiusAlongRay(childSize, childAngle) +
+                        baseGapDp * 0.9f,
+                )
+                val cx = parentPos.x + (cos(childAngle) * radialOffset).toFloat()
+                val cy = parentPos.y + (sin(childAngle) * radialOffset).toFloat()
+                val childPos = WorldPoint(cx, cy)
+                positions[child.id] = childPos
+
+                placeSubFan(
+                    parent = child,
+                    parentPos = childPos,
+                    parentAngle = childAngle,
+                    wedgeSpan = if (kids.size == 1) wedgeSpan * 0.85 else (childShare * 0.92).coerceAtLeast(0.32),
+                    depth = depth + 1,
+                )
+            }
+        }
+
+        if (petalCount > 0) {
+            val sectorAngle = (2.0 * PI) / petalCount
+            val maxPetalDiag = petals.maxOf {
+                val sz = ctx.sizes.getValue(it.id)
+                max(sz.widthDp, sz.heightDp)
+            }
+            val rootClearance = hypot(rootSize.widthDp / 2f, rootSize.heightDp / 2f)
+            val minRingByCount = when {
+                petalCount == 1 -> rootClearance + 130f
+                petalCount == 2 -> rootClearance + maxPetalDiag * 0.5f + 110f
+                else -> {
+                    val chordFactor = 2.0 * sin(PI / petalCount)
+                    ((maxPetalDiag + 44f) / chordFactor).toFloat()
+                }
+            }
+            val maxPetalBox = petals.maxOf { szNode ->
+                val sz = ctx.sizes.getValue(szNode.id)
+                hypot(sz.widthDp / 2f, sz.heightDp / 2f)
+            }
+            val petalRadius = max(
+                rootClearance + maxPetalBox + 78f,
+                minRingByCount,
+            )
+
+            petals.forEachIndexed { idx, petal ->
+                // Start straight up (-PI/2) and step evenly 360° clockwise
+                val angle = -PI / 2.0 + idx * sectorAngle
+                val px = (cos(angle) * petalRadius).toFloat()
+                val py = (sin(angle) * petalRadius).toFloat()
+                val petalPos = WorldPoint(px, py)
+                positions[petal.id] = petalPos
+
+                placeSubFan(
+                    parent = petal,
+                    parentPos = petalPos,
+                    parentAngle = angle,
+                    wedgeSpan = (sectorAngle * 0.86).coerceAtMost(PI * 0.78),
+                    depth = 1,
+                )
+            }
+        }
+
+        // Gentle bounding-box repulsion pass to eliminate any edge overlap on dense flowers
+        val movableIds = positions.keys.filter { it != primaryRoot.id }
+        val padX = 24f
+        val padY = 20f
+        repeat(8) {
+            var moved = false
+            for (i in movableIds.indices) {
+                val idA = movableIds[i]
+                val pA = positions.getValue(idA)
+                val sA = ctx.sizes.getValue(idA)
+                for (j in i + 1 until movableIds.size) {
+                    val idB = movableIds[j]
+                    val pB = positions.getValue(idB)
+                    val sB = ctx.sizes.getValue(idB)
+
+                    val dx = pB.x - pA.x
+                    val dy = pB.y - pA.y
+                    val needX = (sA.widthDp + sB.widthDp) / 2f + padX
+                    val needY = (sA.heightDp + sB.heightDp) / 2f + padY
+                    val overlapX = needX - abs(dx)
+                    val overlapY = needY - abs(dy)
+                    if (overlapX > 0f && overlapY > 0f) {
+                        moved = true
+                        // Push slightly outward along center-to-center vector (fallback radial)
+                        val dist = hypot(dx, dy)
+                        val nx: Float
+                        val ny: Float
+                        if (dist > 1f) {
+                            nx = dx / dist
+                            ny = dy / dist
+                        } else {
+                            val angle = atan2(pA.y, pA.x)
+                            nx = cos(angle)
+                            ny = sin(angle)
+                        }
+                        val push = min(overlapX, overlapY) * 0.52f + 2f
+                        positions[idA] = WorldPoint(pA.x - nx * push, pA.y - ny * push)
+                        positions[idB] = WorldPoint(pB.x + nx * push, pB.y + ny * push)
+                    }
+                }
+            }
+            if (!moved) return@repeat
+        }
+
+        // Place any additional floating roots neatly beneath the flower ring
+        val maxY = positions.values.maxOfOrNull { it.y } ?: 0f
+        var extraY = maxY + FLOATING_ROOT_GAP_DP + 90f
+        ctx.roots.drop(1).forEach { extraRoot ->
+            positions[extraRoot.id] = WorldPoint(0f, extraY)
+            extraY += 120f
         }
 
         return applyNormalizedPositions(nodes, primaryRoot.id, positions)
@@ -545,6 +756,26 @@ object TreeLayoutEngine {
                     val idx = existingSiblings.size + 1
                     WorldPoint(parent.posX - 36f, parent.posY + dirY * idx * 58f)
                 }
+            }
+
+            MapLayoutType.FLOWER -> {
+                val count = existingSiblings.size + 1
+                val baseAngle = if (parent.parentId == null) {
+                    -PI / 2.0 + existingSiblings.size * ((2.0 * PI) / max(count, 1))
+                } else {
+                    val parentAngle = atan2(parent.posY.toDouble(), parent.posX.toDouble())
+                    val fanOffset = if (existingSiblings.isEmpty()) 0.0 else {
+                        val side = if (existingSiblings.size % 2 == 0) 1.0 else -1.0
+                        side * (((existingSiblings.size + 1) / 2) * 0.42)
+                    }
+                    parentAngle + fanOffset
+                }
+                val dist = hypot(parentSize.widthDp / 2f, parentSize.heightDp / 2f) +
+                    hypot(newSize.widthDp / 2f, newSize.heightDp / 2f) + 64f
+                WorldPoint(
+                    x = parent.posX + (cos(baseAngle) * dist).toFloat(),
+                    y = parent.posY + (sin(baseAngle) * dist).toFloat(),
+                )
             }
 
             MapLayoutType.TREE_RIGHT,

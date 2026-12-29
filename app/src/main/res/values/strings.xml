@@ -593,4 +593,11 @@
     <string name="templates_empty_subtitle">Try another keyword or clear your category filter.</string>
     <string name="templates_reset_filters">Clear filters</string>
     <string name="template_create_map_button">Create Map</string>
+
+    <!-- Group 13: Quick Note Access & Polish -->
+    <string name="action_note">Note</string>
+    <string name="quick_note_title">Branch Note</string>
+    <string name="quick_note_placeholder">Write details, ideas, or reminders for this branch…</string>
+    <string name="quick_note_clear">Clear note</string>
+    <string name="cd_node_has_note">This node has a note</string>
 </resources>

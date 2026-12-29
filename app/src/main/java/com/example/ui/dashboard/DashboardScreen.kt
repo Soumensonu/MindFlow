@@ -340,47 +340,10 @@ fun DashboardScreen(
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-            ) {
-                NavigationBarItem(
-                    selected = uiState.selectedTab == DashboardTab.MY_MAPS,
-                    onClick = { viewModel.onSelectTab(DashboardTab.MY_MAPS) },
-                    icon = {
-                        Icon(
-                            imageVector = if (uiState.selectedTab == DashboardTab.MY_MAPS) Icons.Rounded.Hub else Icons.Outlined.Hub,
-                            contentDescription = null,
-                        )
-                    },
-                    label = { Text(stringResource(R.string.nav_my_maps)) },
-                    modifier = Modifier.testTag("nav_tab_my_maps"),
-                )
-                NavigationBarItem(
-                    selected = uiState.selectedTab == DashboardTab.TEMPLATES,
-                    onClick = { viewModel.onSelectTab(DashboardTab.TEMPLATES) },
-                    icon = {
-                        Icon(
-                            imageVector = if (uiState.selectedTab == DashboardTab.TEMPLATES) Icons.Rounded.DashboardCustomize else Icons.Outlined.DashboardCustomize,
-                            contentDescription = null,
-                        )
-                    },
-                    label = { Text(stringResource(R.string.nav_templates)) },
-                    modifier = Modifier.testTag("nav_tab_templates"),
-                )
-                NavigationBarItem(
-                    selected = uiState.selectedTab == DashboardTab.SETTINGS,
-                    onClick = { viewModel.onSelectTab(DashboardTab.SETTINGS) },
-                    icon = {
-                        Icon(
-                            imageVector = if (uiState.selectedTab == DashboardTab.SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
-                            contentDescription = null,
-                        )
-                    },
-                    label = { Text(stringResource(R.string.nav_settings)) },
-                    modifier = Modifier.testTag("nav_tab_settings"),
-                )
-            }
+            Floating3DBottomBar(
+                selectedTab = uiState.selectedTab,
+                onSelectTab = viewModel::onSelectTab,
+            )
         },
         floatingActionButton = {
             if (uiState.selectedTab == DashboardTab.MY_MAPS) {
@@ -881,7 +844,11 @@ private fun MindMapCard(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, extras.subtleBorder),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (extras.isDark) Color.White.copy(alpha = 0.09f) else extras.subtleBorder,
+        ),
+        shadowElevation = if (extras.isDark) 6.dp else 4.dp,
         tonalElevation = if (extras.isDark) 2.dp else 1.dp,
         modifier = Modifier
             .fillMaxWidth()

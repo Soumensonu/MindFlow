@@ -123,6 +123,87 @@ fun EditNodeTextDialog(
 }
 
 @Composable
+fun QuickNoteDialog(
+    nodeTitle: String,
+    initialNote: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var noteText by remember(initialNote) { mutableStateOf(initialNote) }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = stringResource(R.string.quick_note_title),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = nodeTitle.replace("\n", " ").trim(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    placeholder = { Text(stringResource(R.string.quick_note_placeholder)) },
+                    minLines = 4,
+                    maxLines = 10,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("quick_note_input"),
+                )
+                if (noteText.isNotEmpty()) {
+                    TextButton(
+                        onClick = { noteText = "" },
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .testTag("quick_note_clear_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.quick_note_clear),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(noteText.trim()) },
+                modifier = Modifier.testTag("quick_note_save_button"),
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("quick_note_cancel_button"),
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
 fun DeleteNodeConfirmDialog(
     nodeText: String,
     descendantCount: Int,

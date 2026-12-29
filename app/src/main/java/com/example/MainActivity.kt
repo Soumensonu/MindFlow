@@ -134,7 +134,10 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            MindFlowTheme(darkTheme = isDarkMode) {
+            MindFlowTheme(
+                darkTheme = isDarkMode,
+                language = settings.language,
+            ) {
                 Crossfade(
                     targetState = showSplash,
                     animationSpec = tween(durationMillis = 400),

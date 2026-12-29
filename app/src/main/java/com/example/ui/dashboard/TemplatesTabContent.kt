@@ -304,7 +304,11 @@ private fun TemplateCard(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, extras.subtleBorder),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (extras.isDark) Color.White.copy(alpha = 0.09f) else extras.subtleBorder,
+        ),
+        shadowElevation = if (extras.isDark) 6.dp else 4.dp,
         tonalElevation = if (extras.isDark) 2.dp else 1.dp,
         modifier = Modifier
             .fillMaxWidth()

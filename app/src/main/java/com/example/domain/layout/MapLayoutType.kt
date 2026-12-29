@@ -20,6 +20,11 @@ enum class MapLayoutType(
         label = "Radial",
         subtitle = "Balanced left & right around Root",
     ),
+    FLOWER(
+        storageKey = "FLOWER",
+        label = "Flower 360°",
+        subtitle = "Petals evenly spaced 360° around Root",
+    ),
     ORG_CHART(
         storageKey = "ORG_CHART",
         label = "Org Chart",
