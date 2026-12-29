@@ -438,4 +438,13 @@
     <string name="xmind_err_no_content">फ़ाइल के अंदर content.json या content.xml नहीं मिला।</string>
     <string name="xmind_err_malformed">इस XMind फ़ाइल को पार्स नहीं किया जा सका। यह खराब या असमर्थित हो सकती है।</string>
     <string name="xmind_err_read_failed">चयनित फ़ाइल को पढ़ा नहीं जा सका।</string>
+
+    <string name="templates_header_subtitle_count">6 श्रेणियों में %1$d तैयार माइंड मैप टेम्प्लेट।</string>
+    <string name="templates_search_placeholder">टेम्प्लेट खोजें…</string>
+    <string name="templates_category_all">सभी</string>
+    <string name="templates_showing_count">%1$d टेम्प्लेट दिख रहे हैं</string>
+    <string name="templates_empty_title">कोई मिलता-जुलता टेम्प्लेट नहीं</string>
+    <string name="templates_empty_subtitle">कोई अन्य शब्द आज़माएं या श्रेणी फ़िल्टर साफ़ करें।</string>
+    <string name="templates_reset_filters">फ़िल्टर हटाएं</string>
+    <string name="template_create_map_button">मैप बनाएं</string>
 </resources>

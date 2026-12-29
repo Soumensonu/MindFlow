@@ -408,7 +408,11 @@ fun DashboardScreen(
     ) { innerPadding ->
         when (uiState.selectedTab) {
             DashboardTab.TEMPLATES -> {
+                val activeFolderId = (uiState.selectedFolderFilter as? FolderFilter.Folder)?.folderId
                 TemplatesTabContent(
+                    folders = uiState.folders,
+                    initialFolderId = activeFolderId,
+                    appLanguage = uiState.appLanguage,
                     isCreating = uiState.isCreatingFromTemplate,
                     onCreateFromTemplate = viewModel::onCreateFromTemplate,
                     modifier = Modifier

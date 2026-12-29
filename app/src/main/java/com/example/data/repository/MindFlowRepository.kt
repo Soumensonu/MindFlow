@@ -18,6 +18,7 @@ import com.example.domain.ai.MindFlowJsonCodec
 import com.example.domain.ai.ParsedMindLink
 import com.example.domain.ai.ParsedMindMapDocument
 import com.example.domain.ai.ParsedMindNode
+import com.example.domain.content.NodeGroupIdsCodec
 import com.example.domain.content.NodeProgressCalculator
 import com.example.domain.content.NodeTagsCodec
 import com.example.domain.export.MarkdownExportOptions
@@ -32,6 +33,7 @@ import com.example.domain.layout.TreeLayoutEngine
 import com.example.domain.layout.WorldPoint
 import com.example.domain.layout.WorldSizeDp
 import com.example.domain.templates.MindFlowTemplate
+import com.example.domain.templates.TemplateGroupSpec
 import com.example.domain.undo.MapSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -1101,17 +1103,27 @@ class MindFlowRepository(
         template: MindFlowTemplate,
         titleOverride: String? = null,
         layoutOverride: MapLayoutType? = null,
-    ): Long = importMindMapAsNewMap(
-        document = template.toDocument(),
-        titleOverride = titleOverride?.trim()?.ifEmpty { template.title } ?: template.title,
-        layoutOverride = layoutOverride ?: template.layout,
-    )
+        folderId: Long? = null,
+        language: AppLanguage = AppLanguage.ENGLISH,
+    ): Long {
+        val localizedDefaultTitle = template.localizedTitle(language)
+        return importMindMapAsNewMap(
+            document = template.toDocument(language),
+            titleOverride = titleOverride?.trim()?.ifEmpty { localizedDefaultTitle } ?: localizedDefaultTitle,
+            layoutOverride = layoutOverride ?: template.layout,
+            folderId = folderId,
+            starterGroups = template.groups,
+            language = language,
+        )
+    }
 
     suspend fun importMindMapAsNewMap(
         document: ParsedMindMapDocument,
         titleOverride: String? = null,
         layoutOverride: MapLayoutType? = null,
         folderId: Long? = null,
+        starterGroups: List<TemplateGroupSpec> = emptyList(),
+        language: AppLanguage = AppLanguage.ENGLISH,
     ): Long = withContext(Dispatchers.IO) {
         val finalTitle = titleOverride?.trim()?.ifEmpty { document.title } ?: document.title
         val finalLayout = layoutOverride ?: document.layout
@@ -1232,6 +1244,26 @@ class MindFlowRepository(
             val linksToInsert = resolveParsedLinks(mapId, document.links, idByTempId, idByTextLower)
             if (linksToInsert.isNotEmpty()) {
                 linkDao.insertLinks(linksToInsert)
+            }
+
+            if (starterGroups.isNotEmpty()) {
+                val groupEntities = starterGroups.mapNotNull { spec ->
+                    val resolvedMemberIds = spec.memberTempIds
+                        .mapNotNull { idByTempId[it] }
+                        .distinct()
+                    if (resolvedMemberIds.isEmpty()) return@mapNotNull null
+                    NodeGroupEntity(
+                        mapId = mapId,
+                        type = spec.type.storageKey,
+                        memberNodeIdsJson = NodeGroupIdsCodec.encode(resolvedMemberIds),
+                        label = spec.label.resolve(language),
+                        colorHex = spec.colorHex,
+                        style = spec.style.storageKey,
+                    )
+                }
+                if (groupEntities.isNotEmpty()) {
+                    groupDao.insertGroups(groupEntities)
+                }
             }
 
             val allNodes = nodeDao.getNodesForMap(mapId)

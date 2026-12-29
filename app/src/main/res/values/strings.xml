@@ -584,4 +584,13 @@
     <string name="xmind_err_no_content">No XMind content.json or content.xml found inside the file.</string>
     <string name="xmind_err_malformed">Could not parse this XMind file. It may be corrupted or unsupported.</string>
     <string name="xmind_err_read_failed">Could not read the selected file.</string>
+
+    <string name="templates_header_subtitle_count">%1$d curated mind map templates across 6 categories.</string>
+    <string name="templates_search_placeholder">Search templates…</string>
+    <string name="templates_category_all">All</string>
+    <string name="templates_showing_count">Showing %1$d templates</string>
+    <string name="templates_empty_title">No matching templates</string>
+    <string name="templates_empty_subtitle">Try another keyword or clear your category filter.</string>
+    <string name="templates_reset_filters">Clear filters</string>
+    <string name="template_create_map_button">Create Map</string>
 </resources>

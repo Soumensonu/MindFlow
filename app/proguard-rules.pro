@@ -17,6 +17,7 @@
 -keep class com.example.domain.backup.** { *; }
 -keep class com.example.domain.ai.** { *; }
 -keep class com.example.domain.export.** { *; }
+-keep class com.example.domain.templates.** { *; }
 -keep class com.example.data.preferences.ThemeMode { *; }
 -keep class com.example.data.preferences.AppLanguage { *; }
 -keep class com.example.domain.layout.MapLayoutType { *; }

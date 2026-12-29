@@ -438,4 +438,13 @@
     <string name="xmind_err_no_content">ফাইলের ভেতরে কোনো content.json বা content.xml পাওয়া যায়নি।</string>
     <string name="xmind_err_malformed">এই XMind ফাইলটি পার্স করা যায়নি। এটি ক্ষতিগ্রস্ত বা অসমর্থিত হতে পারে।</string>
     <string name="xmind_err_read_failed">নির্বাচিত ফাইলটি পড়া যায়নি।</string>
+
+    <string name="templates_header_subtitle_count">৬টি বিভাগে %1$dটি নির্বাচিত মাইন্ড ম্যাপ টেমপ্লেট।</string>
+    <string name="templates_search_placeholder">টেমপ্লেট খুঁজুন…</string>
+    <string name="templates_category_all">সব</string>
+    <string name="templates_showing_count">%1$dটি টেমপ্লেট দেখানো হচ্ছে</string>
+    <string name="templates_empty_title">কোনো মিল পাওয়া যায়নি</string>
+    <string name="templates_empty_subtitle">অন্য কোনো শব্দ লিখুন বা বিভাগ ফিল্টার মুছুন।</string>
+    <string name="templates_reset_filters">ফিল্টার মুছুন</string>
+    <string name="template_create_map_button">ম্যাপ তৈরি করুন</string>
 </resources>

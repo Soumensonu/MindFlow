@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.FolderEntity
 import com.example.data.local.MindMapEntity
 import com.example.data.local.NodeEntity
+import com.example.data.preferences.AppLanguage
 import com.example.data.repository.MindFlowRepository
 import com.example.data.repository.MindMapCardSummary
 import com.example.domain.content.NodeTagsCodec
@@ -50,6 +51,7 @@ data class DashboardUiState(
     val unfiledMapCount: Int = 0,
     val folderMapCounts: Map<Long, Int> = emptyMap(),
     val isDarkMode: Boolean = true,
+    val appLanguage: AppLanguage = AppLanguage.ENGLISH,
     val isLoading: Boolean = true,
     val isCreatingFromTemplate: Boolean = false,
 )
@@ -91,11 +93,11 @@ class DashboardViewModel(
         repository.observeMapSummaries(),
         combine(repository.observeFolders(), _folderFilter) { folders, filter -> folders to filter },
         combine(_searchQuery, matchedNodesFlow) { query, nodes -> query to nodes },
-        repository.darkModeEnabled,
+        combine(repository.darkModeEnabled, repository.settingsFlow) { isDark, settings -> isDark to settings.language },
         combine(_selectedTab, _isCreatingFromTemplate, _isSeedComplete) { tab, creating, seeded ->
             Triple(tab, creating, seeded)
         },
-    ) { summaries, (folders, folderFilter), (query, matchedNodes), isDark, (tab, creating, seedDone) ->
+    ) { summaries, (folders, folderFilter), (query, matchedNodes), (isDark, appLanguage), (tab, creating, seedDone) ->
         val validFilter = when (folderFilter) {
             is FolderFilter.Folder -> if (folders.any { it.id == folderFilter.folderId }) folderFilter else FolderFilter.All
             else -> folderFilter
@@ -148,6 +150,7 @@ class DashboardViewModel(
             unfiledMapCount = unfiledCount,
             folderMapCounts = folderCounts,
             isDarkMode = isDarkModeOrFallback(isDark),
+            appLanguage = appLanguage,
             isLoading = !seedDone && summaries.isEmpty(),
             isCreatingFromTemplate = creating,
         )
@@ -204,8 +207,10 @@ class DashboardViewModel(
         template: MindFlowTemplate,
         customTitle: String,
         layout: MapLayoutType,
+        folderId: Long? = null,
     ) {
         if (_isCreatingFromTemplate.value) return
+        val lang = uiState.value.appLanguage
         viewModelScope.launch {
             _isCreatingFromTemplate.value = true
             try {
@@ -213,6 +218,8 @@ class DashboardViewModel(
                     template = template,
                     titleOverride = customTitle,
                     layoutOverride = layout,
+                    folderId = folderId,
+                    language = lang,
                 )
                 _openMapEvent.tryEmit(newMapId)
             } finally {
