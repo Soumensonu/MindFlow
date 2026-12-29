@@ -87,6 +87,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.local.NodeChecklistItemEntity
 import com.example.data.local.NodeEntity
+import com.example.data.local.NodePriority
 import com.example.data.media.ImageAttachmentStorage
 import com.example.data.media.VoiceNoteStorage
 import com.example.data.network.LinkPreviewFetcher
@@ -109,6 +110,8 @@ fun NodeDetailsBottomSheet(
     onSetReminder: (triggerAtMs: Long) -> Unit,
     onClearReminder: () -> Unit,
     onSaveMath: ((numericValue: Double?, numericUnit: String) -> Unit)? = null,
+    hasChildren: Boolean = false,
+    onSaveTaskTracking: ((priority: String, manualProgress: Int?, dueDateMs: Long?, isTaskDone: Boolean, showSubtaskRollup: Boolean) -> Unit)? = null,
     onOpenInterMapLinkPicker: (() -> Unit)? = null,
     onJumpToLinkedNode: ((targetMapId: Long, targetNodeId: Long) -> Unit)? = null,
     onAddChecklistItem: (String) -> Unit,
@@ -131,6 +134,11 @@ fun NodeDetailsBottomSheet(
     var numericUnitInput by remember(node.id) { mutableStateOf(node.numericUnit) }
     var tags by remember(node.id) { mutableStateOf(NodeTagsCodec.decode(node.tagsJson)) }
     var imagePath by remember(node.id) { mutableStateOf(node.imagePath) }
+    var priority by remember(node.id) { mutableStateOf(node.priorityEnum) }
+    var manualProgress by remember(node.id) { mutableStateOf(node.manualProgress) }
+    var dueDateMs by remember(node.id) { mutableStateOf(node.dueDateMs) }
+    var isTaskDone by remember(node.id) { mutableStateOf(node.isTaskDone) }
+    var showSubtaskRollup by remember(node.id) { mutableStateOf(node.showSubtaskRollup) }
     var customTagInput by remember { mutableStateOf("") }
     var newTaskInput by remember { mutableStateOf("") }
     var editingTaskId by remember { mutableStateOf<Long?>(null) }
@@ -159,6 +167,13 @@ fun NodeDetailsBottomSheet(
     fun persistAndClose() {
         onSaveDetails(iconEmoji, noteText, urlText, tags, imagePath)
         onSaveMath?.invoke(numericValueInput.trim().toDoubleOrNull(), numericUnitInput.trim())
+        onSaveTaskTracking?.invoke(
+            priority.storageKey,
+            manualProgress,
+            dueDateMs,
+            isTaskDone,
+            showSubtaskRollup,
+        )
         onDismiss()
     }
 
@@ -417,6 +432,24 @@ fun NodeDetailsBottomSheet(
                 reminderAtMs = node.reminderAtMs,
                 onSetReminder = onSetReminder,
                 onClearReminder = onClearReminder,
+            )
+
+            HorizontalDivider(color = extras.subtleBorder)
+
+            // 3.5 Task Priority, Progress, Due Date & Parent Subtask Roll-up
+            NodeTaskTrackingSection(
+                priority = priority,
+                manualProgress = manualProgress,
+                dueDateMs = dueDateMs,
+                isTaskDone = isTaskDone,
+                showSubtaskRollup = showSubtaskRollup,
+                hasChildren = hasChildren,
+                progress = progress,
+                onPriorityChanged = { priority = it },
+                onManualProgressChanged = { manualProgress = it },
+                onDueDateChanged = { dueDateMs = it },
+                onTaskDoneChanged = { isTaskDone = it },
+                onShowSubtaskRollupChanged = { showSubtaskRollup = it },
             )
 
             HorizontalDivider(color = extras.subtleBorder)

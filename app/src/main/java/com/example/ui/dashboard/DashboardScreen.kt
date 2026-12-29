@@ -1,10 +1,13 @@
 package com.example.ui.dashboard
 
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,9 +26,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -34,9 +39,13 @@ import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -50,11 +59,13 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -80,6 +91,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -88,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.FolderEntity
+import com.example.data.local.FolderIcon
 import com.example.data.local.MindMapEntity
 import com.example.data.media.ImageAttachmentStorage
 import com.example.data.network.GeminiApiClient
@@ -100,7 +113,14 @@ import com.example.data.security.DriveBackupConfigStorage
 import com.example.domain.backup.MindFlowBackupManager
 import com.example.domain.backup.MindFlowSyncEngine
 import com.example.domain.content.LatexMathHelper
+import com.example.domain.export.XMindParseResult
+import com.example.domain.export.XMindSheet
 import com.example.ui.canvas.AiGenerateMapDialog
+import com.example.ui.canvas.MultimodalImportDialog
+import com.example.ui.canvas.MultimodalSourceMode
+import com.example.ui.importexport.XMindImportPreviewDialog
+import com.example.ui.importexport.readAndParseXMindUri
+import com.example.ui.importexport.toLocalizedMessage
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.MindFlowTheme
 import com.example.ui.viewmodel.DashboardTab
@@ -134,9 +154,14 @@ fun DashboardScreen(
     val extras = MindFlowTheme.extras
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var showNewMapDialog by remember { mutableStateOf(false) }
     var showAiGenerateDialog by remember { mutableStateOf(false) }
+    var showImportMenu by remember { mutableStateOf(false) }
+    var isParsingXMind by remember { mutableStateOf(false) }
+    var xmindSheetsToPreview by remember { mutableStateOf<List<XMindSheet>?>(null) }
+    var multimodalMode by remember { mutableStateOf<MultimodalSourceMode?>(null) }
     var mapToRename by remember { mutableStateOf<MindMapEntity?>(null) }
     var mapToDelete by remember { mutableStateOf<MindMapEntity?>(null) }
     var mapToMove by remember { mutableStateOf<MindMapEntity?>(null) }
@@ -144,6 +169,27 @@ fun DashboardScreen(
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var folderToRename by remember { mutableStateOf<FolderEntity?>(null) }
     var folderToDelete by remember { mutableStateOf<FolderEntity?>(null) }
+
+    val xmindOpenLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isParsingXMind = true
+            try {
+                when (val result = readAndParseXMindUri(context, uri)) {
+                    is XMindParseResult.Success -> {
+                        xmindSheetsToPreview = result.sheets
+                    }
+                    is XMindParseResult.Error -> {
+                        snackbarHostState.showSnackbar(result.reason.toLocalizedMessage(context))
+                    }
+                }
+            } finally {
+                isParsingXMind = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.openMapEvent.collect { newMapId ->
@@ -181,6 +227,77 @@ fun DashboardScreen(
                     }
                 },
                 actions = {
+                    Box {
+                        IconButton(
+                            onClick = { showImportMenu = true },
+                            enabled = !isParsingXMind,
+                            modifier = Modifier.testTag("dashboard_import_menu_button"),
+                        ) {
+                            if (isParsingXMind) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.FileOpen,
+                                    contentDescription = stringResource(R.string.dashboard_import_menu_cd),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showImportMenu,
+                            onDismissRequest = { showImportMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_import_xmind)) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.AccountTree, contentDescription = null)
+                                },
+                                onClick = {
+                                    showImportMenu = false
+                                    xmindOpenLauncher.launch(
+                                        arrayOf("application/octet-stream", "application/zip", "*/*")
+                                    )
+                                },
+                                modifier = Modifier.testTag("menu_import_xmind"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.mm_entry_from_image)) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Image, contentDescription = null)
+                                },
+                                onClick = {
+                                    showImportMenu = false
+                                    multimodalMode = MultimodalSourceMode.IMAGE
+                                },
+                                modifier = Modifier.testTag("menu_import_image"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.mm_entry_from_pdf)) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = null)
+                                },
+                                onClick = {
+                                    showImportMenu = false
+                                    multimodalMode = MultimodalSourceMode.PDF
+                                },
+                                modifier = Modifier.testTag("menu_import_pdf"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_import_hub_offline)) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.FolderOpen, contentDescription = null)
+                                },
+                                onClick = {
+                                    showImportMenu = false
+                                    onOpenAiImport()
+                                },
+                                modifier = Modifier.testTag("menu_import_hub_offline"),
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
@@ -376,6 +493,9 @@ fun DashboardScreen(
             // Folder Filter Chip Row
             FolderFilterChipRow(
                 folders = uiState.folders,
+                totalMapCount = uiState.totalMapCount,
+                unfiledMapCount = uiState.unfiledMapCount,
+                folderMapCounts = uiState.folderMapCounts,
                 selectedFilter = uiState.selectedFolderFilter,
                 onSelectFilter = viewModel::onSelectFolderFilter,
                 onCreateFolderClick = { showCreateFolderDialog = true },
@@ -498,6 +618,10 @@ fun DashboardScreen(
     }
 
     if (showNewMapDialog) {
+        val initialFolderId = (uiState.selectedFolderFilter as? FolderFilter.Folder)?.folderId
+        var selectedNewMapFolderId by remember(showNewMapDialog, initialFolderId) {
+            mutableStateOf(initialFolderId)
+        }
         MapTitleDialog(
             dialogTitle = stringResource(R.string.dialog_new_map_title),
             confirmLabel = stringResource(R.string.action_create),
@@ -505,7 +629,87 @@ fun DashboardScreen(
             onDismiss = { showNewMapDialog = false },
             onConfirm = { title ->
                 showNewMapDialog = false
-                viewModel.onCreateMap(title)
+                viewModel.onCreateMap(
+                    title = title,
+                    folderIdOverride = selectedNewMapFolderId,
+                    useOverride = true,
+                )
+            },
+            extraContent = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (uiState.folders.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.folder_new_map_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterChip(
+                                selected = selectedNewMapFolderId == null,
+                                onClick = { selectedNewMapFolderId = null },
+                                label = { Text(stringResource(R.string.folder_unfiled)) },
+                                modifier = Modifier.testTag("new_map_folder_unfiled"),
+                            )
+                            uiState.folders.forEach { folder ->
+                                FilterChip(
+                                    selected = selectedNewMapFolderId == folder.id,
+                                    onClick = { selectedNewMapFolderId = folder.id },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = FolderIcon.fromKey(folder.iconKey).icon,
+                                            contentDescription = null,
+                                            tint = com.example.domain.layout.NodePalette.parseColor(folder.colorHex),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    label = { Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.testTag("new_map_folder_${folder.id}"),
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showNewMapDialog = false
+                                multimodalMode = MultimodalSourceMode.IMAGE
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("new_map_from_image_button"),
+                        ) {
+                            Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.mm_entry_from_image), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showNewMapDialog = false
+                                multimodalMode = MultimodalSourceMode.PDF
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("new_map_from_pdf_button"),
+                        ) {
+                            Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.mm_entry_from_pdf), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             },
         )
     }
@@ -539,6 +743,7 @@ fun DashboardScreen(
             mapTitle = target.title,
             currentFolderId = target.folderId,
             folders = uiState.folders,
+            folderMapCounts = uiState.folderMapCounts,
             onDismiss = { mapToMove = null },
             onSelectFolder = { folderId ->
                 mapToMove = null
@@ -552,11 +757,12 @@ fun DashboardScreen(
             dialogTitle = stringResource(R.string.folder_new),
             initialName = "",
             initialColorHex = "#7C9BFF",
+            initialIconKey = FolderIcon.FOLDER.storageKey,
             confirmLabel = stringResource(R.string.action_create),
             onDismiss = { showCreateFolderDialog = false },
-            onConfirm = { name, colorHex ->
+            onConfirm = { name, colorHex, iconKey ->
                 showCreateFolderDialog = false
-                viewModel.onCreateFolder(name, colorHex)
+                viewModel.onCreateFolder(name, colorHex, iconKey)
             },
         )
     }
@@ -566,11 +772,12 @@ fun DashboardScreen(
             dialogTitle = stringResource(R.string.folder_rename),
             initialName = folder.name,
             initialColorHex = folder.colorHex,
+            initialIconKey = folder.iconKey,
             confirmLabel = stringResource(R.string.action_save),
             onDismiss = { folderToRename = null },
-            onConfirm = { name, colorHex ->
+            onConfirm = { name, colorHex, iconKey ->
                 folderToRename = null
-                viewModel.onRenameFolder(folder.id, name, colorHex)
+                viewModel.onRenameFolder(folder.id, name, colorHex, iconKey)
             },
         )
     }
@@ -578,6 +785,7 @@ fun DashboardScreen(
     folderToDelete?.let { folder ->
         DeleteFolderConfirmDialog(
             folderName = folder.name,
+            mapCount = uiState.folderMapCounts[folder.id] ?: 0,
             onDismiss = { folderToDelete = null },
             onConfirm = {
                 folderToDelete = null
@@ -597,7 +805,45 @@ fun DashboardScreen(
                 }
             },
             onOpenOfflineImportHub = onOpenAiImport,
+            onOpenFromImage = { multimodalMode = MultimodalSourceMode.IMAGE },
+            onOpenFromPdf = { multimodalMode = MultimodalSourceMode.PDF },
             onDismiss = { showAiGenerateDialog = false },
+        )
+    }
+
+    multimodalMode?.let { mode ->
+        MultimodalImportDialog(
+            initialMode = mode,
+            geminiClient = geminiClient,
+            onMapCreated = { doc ->
+                multimodalMode = null
+                scope.launch {
+                    val newId = repository.importMindMapAsNewMap(doc)
+                    onOpenMap(newId)
+                }
+            },
+            onDismiss = { multimodalMode = null },
+        )
+    }
+
+    xmindSheetsToPreview?.let { sheets ->
+        val initialFolderId = (uiState.selectedFolderFilter as? FolderFilter.Folder)?.folderId
+        XMindImportPreviewDialog(
+            sheets = sheets,
+            folders = uiState.folders,
+            initialFolderId = initialFolderId,
+            onConfirmImport = { doc, title, folderId ->
+                xmindSheetsToPreview = null
+                scope.launch {
+                    val newId = repository.importMindMapAsNewMap(
+                        document = doc,
+                        titleOverride = title,
+                        folderId = folderId,
+                    )
+                    onOpenMap(newId)
+                }
+            },
+            onDismiss = { xmindSheetsToPreview = null },
         )
     }
 }

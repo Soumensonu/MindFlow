@@ -2,7 +2,12 @@ package com.example.data.network
 
 import android.content.Context
 import com.example.data.security.AiConfigStorage
+import com.example.domain.ai.AiChatCopilotReply
+import com.example.domain.ai.AiChatMessage
+import com.example.domain.ai.AiChatRole
+import com.example.domain.ai.AiCopilotHelper
 import com.example.domain.ai.AiPromptMode
+import com.example.domain.ai.GhostNodeDraft
 import com.example.domain.ai.MindFlowPromptBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -226,6 +231,186 @@ $mapOutline
     }
 
     /**
+     * Multi-turn AI Chat with Map copilot using the active map summary as context.
+     * Optionally returns structured `suggestedNodes` that the user explicitly approves.
+     */
+    suspend fun chatWithMap(
+        mapTitle: String,
+        mapContext: String,
+        history: List<AiChatMessage>,
+        userMessage: String,
+        fallbackParentId: Long,
+        validParentIds: Set<Long>,
+        focusNodeText: String? = null,
+    ): GeminiResult<AiChatCopilotReply> {
+        val recentHistory = history.takeLast(8).joinToString("\n") { msg ->
+            val roleLabel = if (msg.role == AiChatRole.USER) "User" else "Assistant"
+            "$roleLabel: ${msg.text.trim().take(500)}"
+        }
+        val focusHint = focusNodeText?.takeIf { it.isNotBlank() }?.let {
+            "Currently selected focus node: \"$it\" (id=$fallbackParentId).\n"
+        }.orEmpty()
+
+        val prompt = """
+You are MindFlow's AI Copilot embedded inside a mind mapping app.
+Use the active mind map context below to answer accurately, concisely, and practically.
+${focusHint}
+MAP CONTEXT:
+$mapContext
+
+${if (recentHistory.isNotBlank()) "RECENT CONVERSATION:\n$recentHistory\n" else ""}USER REQUEST:
+$userMessage
+
+RESPONSE FORMAT:
+Return ONLY a valid JSON object matching this schema:
+{
+  "reply": "Clear, helpful answer in plain text (short paragraphs or crisp lines, no markdown code fences).",
+  "suggestedNodes": [
+    {
+      "parentId": "$fallbackParentId",
+      "title": "Short node title (2-6 words)",
+      "note": "One concise sentence"
+    }
+  ]
+}
+RULES:
+- Include "suggestedNodes" (1 to 6 items) whenever adding new nodes or expanding branches would help the user; otherwise return an empty array [].
+- Every "parentId" MUST match an existing numeric node id from MAP CONTEXT (or "$fallbackParentId").
+- Never instruct destructive overwrites of existing nodes.
+        """.trimIndent()
+
+        return when (val res = callGenerateContent(prompt = prompt, expectJson = true, temperature = 0.5)) {
+            is GeminiResult.Error -> res
+            is GeminiResult.Success -> {
+                val parsed = AiCopilotHelper.parseChatCopilotReply(
+                    raw = res.data,
+                    fallbackParentId = fallbackParentId,
+                    validParentIds = validParentIds,
+                )
+                GeminiResult.Success(parsed)
+            }
+        }
+    }
+
+    /**
+     * Finds 3 to 6 concise missing sub-topics ("What am I missing?") for Ghost Nodes on canvas.
+     */
+    suspend fun findMissingGhostNodes(
+        mapTitle: String,
+        mapContext: String,
+        targetNodeId: Long,
+        targetNodeText: String?,
+    ): GeminiResult<List<GhostNodeDraft>> {
+        val targetDesc = targetNodeText?.takeIf { it.isNotBlank() }?.let {
+            "Focus especially on node \"$it\" (id=$targetNodeId)."
+        } ?: "Analyze the whole mind map \"$mapTitle\" and identify blind spots."
+
+        val validIds = extractNodeIdsFromContext(mapContext, targetNodeId)
+        val prompt = """
+You are reviewing a mind map for missing angles, blind spots, or valuable next sub-topics.
+$targetDesc
+
+MAP CONTEXT:
+$mapContext
+
+Return ONLY a valid JSON array with 3 to 6 concise missing sub-topics:
+[
+  {
+    "parentId": "$targetNodeId",
+    "title": "Concise missing idea (2-6 words)",
+    "note": "Why this matters in one crisp sentence"
+  }
+]
+RULES:
+- Avoid duplicating nodes that already exist in MAP CONTEXT.
+- Each "parentId" MUST be an existing numeric node id from MAP CONTEXT (default "$targetNodeId").
+- Output ONLY the JSON array (no extra text or markdown fences).
+        """.trimIndent()
+
+        return when (val res = callGenerateContent(prompt = prompt, expectJson = true, temperature = 0.55)) {
+            is GeminiResult.Error -> res
+            is GeminiResult.Success -> {
+                AiCopilotHelper.parseGhostNodesJson(
+                    raw = res.data,
+                    fallbackParentId = targetNodeId,
+                    validParentIds = validIds,
+                ).fold(
+                    onSuccess = { GeminiResult.Success(it) },
+                    onFailure = { err ->
+                        GeminiResult.Error("Could not parse Ghost Node suggestions: ${err.message ?: "invalid JSON"}")
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * Generates a MindFlow JSON mind map tree directly from an image or PDF via Gemini `inlineData`.
+     */
+    suspend fun generateMindMapFromMedia(
+        base64Data: String,
+        mimeType: String,
+        extraInstruction: String = "",
+    ): GeminiResult<String> {
+        val isPdf = mimeType.equals("application/pdf", ignoreCase = true)
+        val sourceLabel = if (isPdf) "PDF document" else "image"
+        val userHint = extraInstruction.trim().takeIf { it.isNotEmpty() }?.let {
+            "\nAdditional user instruction: $it\n"
+        }.orEmpty()
+
+        val prompt = """
+Analyze the attached $sourceLabel and extract its structured headings, key concepts, facts, and sub-points into a clean MindFlow mind map JSON object.
+$userHint
+RULES:
+- Output ONLY valid JSON (no commentary or markdown code fences).
+- Keep node labels short and scannable (2-7 words).
+- Use 3-7 top-level branches and logical nested children (2-4 levels deep).
+- Include helpful concise "note" fields where extra detail, dates, formulas, or facts help recall.
+- Allowed "layout" values: "TREE_RIGHT", "TREE_LEFT", "RADIAL", "ORG_CHART", "TIMELINE".
+- Allowed "shape" values: "ROUNDED", "PILL", "RECTANGLE".
+
+EXACT JSON SCHEMA:
+{
+  "title": "Concise Map Title",
+  "layout": "TREE_RIGHT",
+  "root": {
+    "tempId": "root",
+    "text": "Central Topic",
+    "emoji": "📘",
+    "note": "Brief summary of the $sourceLabel",
+    "shape": "PILL",
+    "children": [
+      {
+        "tempId": "b1",
+        "text": "Main Heading",
+        "emoji": "🔹",
+        "color": "#6366F1",
+        "children": [
+          { "tempId": "b1_1", "text": "Key Sub-point", "note": "Concise detail" }
+        ]
+      }
+    ]
+  },
+  "links": []
+}
+        """.trimIndent()
+
+        return callGenerateContent(
+            prompt = prompt,
+            expectJson = true,
+            temperature = 0.35,
+            inlineData = mimeType to base64Data,
+        )
+    }
+
+    private fun extractNodeIdsFromContext(contextText: String, fallbackId: Long): Set<Long> {
+        val regex = Regex("\\[id=(\\d+)\\]")
+        val ids = regex.findAll(contextText).mapNotNull { it.groupValues[1].toLongOrNull() }.toMutableSet()
+        ids.add(fallbackId)
+        return ids
+    }
+
+    /**
      * Fetches all Gemini models available for the given API key that support `generateContent`.
      * Strips the leading `models/` prefix so every returned [GeminiModelInfo.id] is ready for requests.
      */
@@ -322,6 +507,7 @@ $mapOutline
         prompt: String,
         expectJson: Boolean,
         temperature: Double,
+        inlineData: Pair<String, String>? = null,
     ): GeminiResult<String> = withContext(Dispatchers.IO) {
         val apiKey = configStorage.getApiKey().trim()
         if (apiKey.isBlank()) {
@@ -363,6 +549,14 @@ $mapOutline
                 put("contents", JSONArray().apply {
                     put(JSONObject().apply {
                         put("parts", JSONArray().apply {
+                            if (inlineData != null) {
+                                put(JSONObject().apply {
+                                    put("inlineData", JSONObject().apply {
+                                        put("mimeType", inlineData.first)
+                                        put("data", inlineData.second)
+                                    })
+                                })
+                            }
                             put(JSONObject().apply { put("text", prompt) })
                         })
                     })
@@ -415,10 +609,16 @@ $mapOutline
             JSONObject(body).optJSONObject("error")?.optString("message")
         }.getOrNull()?.trim().orEmpty()
         val detail = apiMsg.ifBlank { body.trim().take(280) }.ifBlank { "Request failed." }
-        return if (!model.isNullOrBlank()) {
-            "HTTP $code (model: $model): $detail"
-        } else {
-            "HTTP $code: $detail"
+        val friendlyHint = when (code) {
+            401, 403 -> "Invalid or unauthorized API key. Check Settings → Built-In Gemini AI."
+            429 -> "Rate limit reached. Wait a moment and try again."
+            503 -> "Gemini service is temporarily overloaded. Please retry shortly."
+            else -> ""
+        }
+        val modelTag = if (!model.isNullOrBlank()) " (model: $model)" else ""
+        return buildString {
+            if (friendlyHint.isNotBlank()) append(friendlyHint).append(' ')
+            append("[HTTP ").append(code).append(modelTag).append("]: ").append(detail)
         }
     }
 

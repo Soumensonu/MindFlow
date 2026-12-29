@@ -443,12 +443,14 @@ class MindFlowSyncEngine(
                 val oldId = f.optLong("id")
                 val name = f.optString("name", "Folder").trim()
                 val existing = existingFoldersByName[name.lowercase()]
+                val iconKey = f.optString("iconKey", "folder").ifBlank { "folder" }
                 val resolvedId = existing?.id ?: folderDao.insertFolder(
                     FolderEntity(
                         id = 0L,
                         name = name,
                         colorHex = f.optString("colorHex", "#5B7CFA"),
                         createdAt = f.optLong("createdAt", System.currentTimeMillis()),
+                        iconKey = iconKey,
                     )
                 ).also { newId ->
                     existingFoldersByName[name.lowercase()] = FolderEntity(
@@ -456,6 +458,7 @@ class MindFlowSyncEngine(
                         name = name,
                         colorHex = f.optString("colorHex", "#5B7CFA"),
                         createdAt = f.optLong("createdAt", System.currentTimeMillis()),
+                        iconKey = iconKey,
                     )
                 }
                 folderIdMap[oldId] = resolvedId
@@ -539,6 +542,15 @@ class MindFlowSyncEngine(
                             voiceNotePath = restoredVoice,
                             voiceNoteDurationMs = if (restoredVoice != null) n.optLong("voiceNoteDurationMs", 0L).coerceAtLeast(0L) else 0L,
                             reminderAtMs = if (n.has("reminderAtMs") && !n.isNull("reminderAtMs")) n.optLong("reminderAtMs").takeIf { it > 0L } else null,
+                            priority = n.optString("priority", "NONE").ifBlank { "NONE" },
+                            manualProgress = if (n.has("manualProgress") && !n.isNull("manualProgress")) {
+                                n.optInt("manualProgress").coerceIn(0, 100)
+                            } else null,
+                            dueDateMs = if (n.has("dueDateMs") && !n.isNull("dueDateMs")) {
+                                n.optLong("dueDateMs").takeIf { it > 0L }
+                            } else null,
+                            isTaskDone = n.optBoolean("isTaskDone", false),
+                            showSubtaskRollup = n.optBoolean("showSubtaskRollup", true),
                         ),
                     )
                 )

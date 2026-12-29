@@ -306,4 +306,136 @@
     <string name="sync_diagnostics_source">Client ID स्रोत: %1$s</string>
     <string name="sync_diagnostics_package">पैकेज: %1$s</string>
     <string name="sync_diagnostics_drive_scope">Drive स्कोप (drive.appdata): %1$s</string>
+
+    <!-- Group 9: AI Copilot -->
+    <string name="action_close">बंद करें</string>
+
+    <string name="ghost_node_badge">सुझाया गया</string>
+    <string name="ghost_node_accept_cd">सुझाव स्वीकार करके मैप में जोड़ें</string>
+    <string name="ghost_node_dismiss_cd">सुझाव हटाएँ</string>
+    <string name="ghost_bar_count">%1$d सुझाए गए विचार</string>
+    <string name="ghost_accept_all">सभी जोड़ें</string>
+    <string name="ghost_clear_all">सभी हटाएँ</string>
+    <string name="ghost_clear_dialog_title">सभी सुझाए गए नोड हटाएँ?</string>
+    <string name="ghost_clear_dialog_body">इससे आपके सेव किए गए माइंड मैप को बदले बिना %1$d अस्थायी Ghost Nodes हटा दिए जाएँगे।</string>
+    <string name="ghost_toolbar_action">क्या छूटा?</string>
+    <string name="ghost_finding_status">छूटे हुए विचार खोजे जा रहे हैं…</string>
+    <string name="ghost_none_found">इस शाखा के लिए कोई नया छूटा विचार नहीं मिला।</string>
+
+    <string name="ai_chat_title">AI मैप कोपायलट</string>
+    <string name="ai_chat_action_cd">मैप के साथ AI चैट खोलें</string>
+    <string name="ai_chat_clear_action">चैट साफ़ करें</string>
+    <string name="ai_chat_clear_dialog_title">चैट इतिहास साफ़ करें?</string>
+    <string name="ai_chat_clear_dialog_body">यह इस माइंड मैप के लिए सेव की गई बातचीत को स्थायी रूप से हटा देगा।</string>
+    <string name="ai_chat_scope_whole_map">पूरा मैप</string>
+    <string name="ai_chat_scope_selected_node">चुना गया नोड</string>
+    <string name="ai_chat_scope_node_named">नोड: %1$s</string>
+    <string name="ai_chat_chip_summarize">मैप सारांश</string>
+    <string name="ai_chat_chip_expand">चुना गया नोड बढ़ाएँ</string>
+    <string name="ai_chat_chip_find_gaps">कमियाँ खोजें</string>
+    <string name="ai_chat_chip_simplify">पढ़ाई हेतु सरल</string>
+    <string name="ai_chat_prompt_summarize">इस मैप के मुख्य विचारों और संरचना का संक्षिप्त सारांश दें।</string>
+    <string name="ai_chat_prompt_expand">“%1$s” का विस्तार करने के लिए उपयोगी उप-विचार सुझाएँ।</string>
+    <string name="ai_chat_prompt_simplify">तेज़ रिवीज़न के लिए इस विषय को सरल और याद रहने वाले बिंदुओं में समझाएँ।</string>
+    <string name="ai_chat_empty_title">अपने माइंड मैप से चैट करें</string>
+    <string name="ai_chat_empty_subtitle">प्रश्न पूछें, शाखाओं का सारांश लें, या ऊपर दिया त्वरित बटन चुनें। आपकी मंज़ूरी के बिना कोई नोड नहीं बदलेगा।</string>
+    <string name="ai_chat_input_hint">इस मैप के बारे में पूछें…</string>
+    <string name="ai_chat_send_cd">संदेश भेजें</string>
+    <string name="ai_chat_suggested_nodes_header">%1$d सुझाए गए नोड तैयार</string>
+    <string name="ai_chat_apply_to_map">मैप में जोड़ें</string>
+    <string name="ai_chat_applied_label">मैप में जुड़ गया</string>
+
+    <string name="mm_entry_from_image">इमेज से</string>
+    <string name="mm_entry_from_pdf">PDF से</string>
+    <string name="mm_hub_card_title">इमेज / PDF से माइंड मैप</string>
+    <string name="mm_hub_card_subtitle">अपने चुने हुए Gemini मॉडल से नोट्स, व्हाइटबोर्ड फ़ोटो या छोटे PDF को एडिटेबल मैप में बदलें।</string>
+    <string name="mm_image_title">इमेज से मैप बनाएँ</string>
+    <string name="mm_pdf_title">PDF से मैप बनाएँ</string>
+    <string name="mm_image_subtitle">गैलरी से फ़ोटो चुनें या कैमरे से लें। भेजने से पहले इमेज सुरक्षित रूप से रिसाइज़ की जाती है।</string>
+    <string name="mm_pdf_subtitle">मुख्य बिंदु निकालने के लिए अधिकतम 8 MB तक की PDF चुनें।</string>
+    <string name="mm_action_gallery">गैलरी</string>
+    <string name="mm_action_camera">कैमरा</string>
+    <string name="mm_action_choose_pdf">PDF चुनें (अधिकतम 8 MB)</string>
+    <string name="mm_image_preview_cd">चुनी गई इमेज का प्रीव्यू</string>
+    <string name="mm_instruction_label">वैकल्पिक निर्देश</string>
+    <string name="mm_instruction_hint">जैसे: मुख्य सूत्रों और तिथियों पर ध्यान दें</string>
+    <string name="mm_status_preparing">फ़ाइल तैयार की जा रही है…</string>
+    <string name="mm_status_analyzing">Gemini से विश्लेषण जारी…</string>
+    <string name="mm_preview_title">बने हुए मैप की समीक्षा करें</string>
+    <string name="mm_preview_stats">%1$d नोड्स • %2$d मुख्य शाखाएँ • %3$s</string>
+    <string name="mm_preview_subtitle">चाहें तो शीर्षक बदलें, फिर बनाएं दबाकर MindFlow में सेव करें।</string>
+    <string name="mm_preview_branches_label">मुख्य शाखाएँ</string>
+    <string name="mm_error_image_load">चुनी गई इमेज लोड नहीं हो सकी।</string>
+    <string name="mm_error_pdf_load">चुनी गई PDF पढ़ी नहीं जा सकी।</string>
+    <string name="mm_error_camera">कैमरा खोला नहीं जा सका।</string>
+    <string name="mm_error_parse_json">माइंड मैप JSON पढ़ा नहीं जा सका: %1$s</string>
+    <string name="mm_error_empty_response">Gemini ने खाली मैप लौटाया। कृपया पुनः प्रयास करें।</string>
+
+    <!-- Group 10: Visual Groups, Folders, Find & Replace, and Task Tracking -->
+    <string name="sheet_group_edit_title">विज़ुअल ग्रुप संपादित करें</string>
+    <string name="sheet_group_new_mode">नया</string>
+    <string name="group_type_boundary">सीमा</string>
+    <string name="group_type_summary">सारांश</string>
+    <string name="group_type_callout">कॉलआउट</string>
+    <string name="sheet_group_include_subtree">सबट्री शामिल करें</string>
+    <string name="sheet_group_bracket_children">चाइल्ड नोड्स ब्रैकेट करें</string>
+    <string name="sheet_group_callout_hint">कॉलआउट नोट लिखें</string>
+    <string name="dialog_delete_group_title">विज़ुअल ग्रुप हटाएं?</string>
+    <string name="dialog_delete_group_body">“%1$s” हटाएं? अंदर के नोड्स सुरक्षित रहेंगे।</string>
+
+    <string name="folder_options_cd">फ़ोल्डर विकल्प</string>
+    <string name="folder_edit_action">फ़ोल्डर संपादित करें</string>
+    <string name="folder_color_label">फ़ोल्डर का रंग</string>
+    <string name="folder_icon_label">फ़ोल्डर आइकन</string>
+    <string name="folder_delete_message_with_count">फ़ोल्डर “%1$s” हटाएं? इसके अंदर के %2$d मैप ‘बिना फ़ोल्डर’ में चले जाएंगे।</string>
+    <string name="folder_new_map_label">फ़ोल्डर में सेव करें</string>
+
+    <string name="menu_find_replace">खोजें और बदलें</string>
+    <string name="search_case_sensitive_label">Aa</string>
+    <string name="dialog_replace_all_title">सभी मिलान बदलें?</string>
+    <string name="dialog_replace_all_body">%1$d नोड्स में “%2$s” को “%3$s” से बदला जाएगा। आप तुरंत अनडू कर सकते हैं।</string>
+
+    <string name="task_section_title">टास्क ट्रैकिंग</string>
+    <string name="task_done_label">पूर्ण</string>
+    <string name="task_priority_label">प्राथमिकता</string>
+    <string name="priority_none">कोई नहीं</string>
+    <string name="priority_low">कम</string>
+    <string name="priority_medium">मध्यम</string>
+    <string name="priority_high">उच्च</string>
+    <string name="priority_urgent">अत्यावश्यक</string>
+    <string name="task_progress_label">प्रगति: %1$d%%</string>
+    <string name="task_progress_auto">ऑटो</string>
+    <string name="task_due_set">नियत तिथि चुनें</string>
+    <string name="task_due_prefix">देय %1$s</string>
+    <string name="task_due_overdue">समय समाप्त • %1$s</string>
+    <string name="task_due_clear_cd">नियत तिथि हटाएं</string>
+    <string name="task_rollup_toggle_title">सबटास्क रोल-अप दिखाएं</string>
+    <string name="task_rollup_toggle_summary">पूर्ण/कुल चाइल्ड टास्क बैज दिखाएं (जैसे 2/4)</string>
+
+    <string name="action_import">इंपोर्ट</string>
+    <string name="export_svg_copied">SVG क्लिपबोर्ड पर कॉपी हो गया</string>
+    <string name="export_csv_copied">CSV क्लिपबोर्ड पर कॉपी हो गया</string>
+    <string name="export_failed_generic">एक्सपोर्ट विफल रहा। कृपया पुनः प्रयास करें।</string>
+    <string name="export_too_large">मैप रेंडर करने के लिए बहुत बड़ा है। SVG, Markdown या CSV आज़माएं।</string>
+    <string name="export_md_headings_mode">शीर्षक + बुलेट</string>
+    <string name="export_md_bullets_mode">केवल नेस्टेड बुलेट</string>
+    <string name="export_md_include_notes">नोट्स शामिल करें</string>
+    <string name="export_md_include_tasks">टास्क स्थिति, प्राथमिकता और देय तिथियां शामिल करें</string>
+    <string name="export_bg_print_desc">प्रिंट और दस्तावेज़ के लिए साफ़ सफ़ेद बैकग्राउंड</string>
+    <string name="export_bg_theme_desc">अपनी वर्तमान डार्क या लाइट थीम रखें</string>
+
+    <string name="dashboard_import_menu_cd">मैप इंपोर्ट करें</string>
+    <string name="menu_import_xmind">XMind से इंपोर्ट (.xmind)</string>
+    <string name="menu_import_hub_offline">JSON / OPML / FreeMind हब</string>
+    <string name="xmind_preview_title">XMind मैप इंपोर्ट करें</string>
+    <string name="xmind_preview_stats">%1$d नोड्स • गहराई %2$d • %3$s</string>
+    <string name="xmind_preview_truncated_hint">तेज़ प्रदर्शन के लिए बड़े मैप को सुरक्षित रूप से सीमित किया गया।</string>
+    <string name="xmind_pick_sheet_label">शीट चुनें (%1$d मिलीं)</string>
+    <string name="xmind_importing_status">XMind फ़ाइल पढ़ी जा रही है…</string>
+    <string name="xmind_err_too_large">XMind फ़ाइल बहुत बड़ी है (अधिकतम 16 MB)।</string>
+    <string name="xmind_err_empty">यह आर्काइव खाली है या मान्य .xmind फ़ाइल नहीं है।</string>
+    <string name="xmind_err_unsafe">असुरक्षित पथ होने के कारण यह फ़ाइल ब्लॉक कर दी गई।</string>
+    <string name="xmind_err_no_content">फ़ाइल के अंदर content.json या content.xml नहीं मिला।</string>
+    <string name="xmind_err_malformed">इस XMind फ़ाइल को पार्स नहीं किया जा सका। यह खराब या असमर्थित हो सकती है।</string>
+    <string name="xmind_err_read_failed">चयनित फ़ाइल को पढ़ा नहीं जा सका।</string>
 </resources>

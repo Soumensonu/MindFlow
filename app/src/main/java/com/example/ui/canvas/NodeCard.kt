@@ -22,6 +22,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Link
@@ -48,6 +51,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -76,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.local.NodeEntity
+import com.example.data.local.NodePriority
 import com.example.data.local.NodeShape
 import com.example.data.media.ImageAttachmentStorage
 import com.example.domain.content.NodeMathSummary
@@ -86,6 +91,9 @@ import com.example.domain.layout.NodePalette
 import com.example.domain.layout.WorldPoint
 import com.example.domain.layout.WorldSizeDp
 import com.example.ui.theme.MindFlowTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -149,8 +157,12 @@ fun MindMapNodeCard(
     val hasVoice = node.hasVoiceNote
     val hasReminder = node.hasReminder
     val hasSum = sumSummary?.hasAnyNumeric == true
+    val hasPriorityBadge = node.priorityEnum.isVisibleBadge
+    val hasDueDate = node.hasDueDate
+    val hasSubtaskRollupBadge = node.showSubtaskRollup && progress.hasSubtaskRollup
     val showIndicators = hasNote || hasUrl || hasVoice || hasReminder || hasCrossLink ||
-        node.hasInterMapLink || tags.isNotEmpty() || progress.hasAnyProgress || hasSum
+        node.hasInterMapLink || tags.isNotEmpty() || progress.hasAnyProgress || hasSum ||
+        hasPriorityBadge || hasDueDate || hasSubtaskRollupBadge || node.isTaskDone
 
     val nodeShape: Shape = when (NodeShape.fromKey(node.shape)) {
         NodeShape.ROUNDED -> RoundedCornerShape(if (isRoot) 20.dp else 14.dp)
@@ -274,12 +286,35 @@ fun MindMapNodeCard(
             .then(sketchyModifier)
             .testTag("node_card_${node.id}")
 
+        val progressBarModifier = if (progress.hasAnyProgress) {
+            val barColor = if (progress.percent == 100) Color(0xFF10B981) else textColor.copy(alpha = 0.95f)
+            val barTrack = textColor.copy(alpha = 0.20f)
+            val barFraction = progress.fraction.coerceIn(0f, 1f)
+            Modifier.drawWithContent {
+                drawContent()
+                val barHeight = 3.5.dp.toPx()
+                val topY = size.height - barHeight
+                drawRect(
+                    color = barTrack,
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, barHeight),
+                )
+                drawRect(
+                    color = barColor,
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width * barFraction, barHeight),
+                )
+            }
+        } else {
+            Modifier
+        }
+
         Surface(
             shape = nodeShape,
             color = backgroundColor,
             border = borderStroke,
             shadowElevation = if (isSelected || isSearchHighlighted) 12.dp else if (isRoot) 8.dp else 4.dp,
-            modifier = nodeSurfaceModifier,
+            modifier = nodeSurfaceModifier.then(progressBarModifier),
         ) {
             Column(
                 modifier = Modifier
@@ -288,8 +323,14 @@ fun MindMapNodeCard(
                         max = if (isRoot) NodeGeometry.ROOT_MAX_WIDTH_DP.dp else NodeGeometry.NODE_MAX_WIDTH_DP.dp,
                     )
                     .padding(
-                        horizontal = if (isRoot) 20.dp else 14.dp,
-                        vertical = if (isRoot) 12.dp else 9.dp,
+                        start = if (isRoot) 20.dp else 14.dp,
+                        end = if (isRoot) 20.dp else 14.dp,
+                        top = if (isRoot) 12.dp else 9.dp,
+                        bottom = if (progress.hasAnyProgress) {
+                            if (isRoot) 14.dp else 12.dp
+                        } else {
+                            if (isRoot) 12.dp else 9.dp
+                        },
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -340,33 +381,134 @@ fun MindMapNodeCard(
                     mathBlockBackground = Color.Black.copy(alpha = 0.16f),
                 )
 
-                // Compact Rich Indicators, SUM Roll-up & Auto Progress Bar
+                // Compact Rich Indicators, Priority/Due/Roll-up chips & SUM Roll-up
                 if (showIndicators) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    if (progress.hasAnyProgress) {
+                    if (hasPriorityBadge || hasDueDate || hasSubtaskRollupBadge || node.isTaskDone) {
+                        Spacer(modifier = Modifier.height(5.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            LinearProgressIndicator(
-                                progress = { progress.fraction },
-                                strokeCap = StrokeCap.Round,
-                                color = textColor,
-                                trackColor = textColor.copy(alpha = 0.25f),
-                                modifier = Modifier
-                                    .width(56.dp)
-                                    .height(4.dp)
-                                    .clip(CircleShape),
-                            )
-                            Text(
-                                text = "${progress.percent}%",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = textColor.copy(alpha = 0.9f),
-                            )
+                            if (node.isTaskDone) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = stringResource(R.string.task_done_label),
+                                    tint = Color(0xFF10B981),
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                            if (hasPriorityBadge) {
+                                val pColor = node.priorityEnum.badgeColor
+                                val pLabelRes = when (node.priorityEnum) {
+                                    NodePriority.LOW -> R.string.priority_low
+                                    NodePriority.MEDIUM -> R.string.priority_medium
+                                    NodePriority.HIGH -> R.string.priority_high
+                                    NodePriority.URGENT -> R.string.priority_urgent
+                                    NodePriority.NONE -> R.string.priority_none
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = pColor.copy(alpha = 0.24f),
+                                    border = BorderStroke(0.75.dp, pColor.copy(alpha = 0.7f)),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(pColor),
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = stringResource(pLabelRes),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                            color = textColor,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            if (hasDueDate && node.dueDateMs != null) {
+                                val overdue = node.isOverdue
+                                val shortDate = remember(node.dueDateMs) {
+                                    SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(node.dueDateMs))
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (overdue) Color(0xFFEF4444).copy(alpha = 0.28f)
+                                    else Color.Black.copy(alpha = 0.20f),
+                                    border = if (overdue) BorderStroke(0.75.dp, Color(0xFFEF4444)) else null,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CalendarToday,
+                                            contentDescription = null,
+                                            tint = if (overdue) Color(0xFFFCA5A5) else textColor.copy(alpha = 0.9f),
+                                            modifier = Modifier.size(9.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = shortDate,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 8.5.sp,
+                                                fontWeight = if (overdue) FontWeight.Bold else FontWeight.Medium,
+                                            ),
+                                            color = if (overdue) Color(0xFFFEE2E2) else textColor,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            if (hasSubtaskRollupBadge) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.20f),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AccountTree,
+                                            contentDescription = null,
+                                            tint = textColor.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(9.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Text(
+                                            text = "${progress.childDoneCount}/${progress.childTotalCount}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                            color = textColor,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
                         }
+                    }
+
+                    if (progress.hasAnyProgress) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "${progress.percent}%",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = textColor.copy(alpha = 0.88f),
+                        )
                     }
 
                     if (hasSum && sumSummary != null) {

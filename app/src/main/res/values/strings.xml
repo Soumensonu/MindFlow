@@ -452,4 +452,136 @@
     <string name="sync_diagnostics_source">Client ID Source: %1$s</string>
     <string name="sync_diagnostics_package">Package: %1$s</string>
     <string name="sync_diagnostics_drive_scope">Drive Scope (drive.appdata): %1$s</string>
+
+    <!-- Group 9: AI Copilot (AI Chat, Ghost Nodes, Multimodal Image/PDF) -->
+    <string name="action_close">Close</string>
+
+    <string name="ghost_node_badge">Suggested</string>
+    <string name="ghost_node_accept_cd">Accept suggestion and add to map</string>
+    <string name="ghost_node_dismiss_cd">Dismiss suggestion</string>
+    <string name="ghost_bar_count">%1$d suggested ideas</string>
+    <string name="ghost_accept_all">Accept All</string>
+    <string name="ghost_clear_all">Clear All</string>
+    <string name="ghost_clear_dialog_title">Clear all suggested nodes?</string>
+    <string name="ghost_clear_dialog_body">This will discard %1$d temporary Ghost Nodes without modifying your saved mind map.</string>
+    <string name="ghost_toolbar_action">Missing?</string>
+    <string name="ghost_finding_status">Finding missing ideas…</string>
+    <string name="ghost_none_found">No new missing ideas found for this branch.</string>
+
+    <string name="ai_chat_title">AI Map Copilot</string>
+    <string name="ai_chat_action_cd">Open AI Chat with Map</string>
+    <string name="ai_chat_clear_action">Clear Chat</string>
+    <string name="ai_chat_clear_dialog_title">Clear chat history?</string>
+    <string name="ai_chat_clear_dialog_body">This permanently removes the conversation history saved for this mind map.</string>
+    <string name="ai_chat_scope_whole_map">Whole Map</string>
+    <string name="ai_chat_scope_selected_node">Selected Node</string>
+    <string name="ai_chat_scope_node_named">Node: %1$s</string>
+    <string name="ai_chat_chip_summarize">Summarize Map</string>
+    <string name="ai_chat_chip_expand">Expand Selected Node</string>
+    <string name="ai_chat_chip_find_gaps">Find Gaps</string>
+    <string name="ai_chat_chip_simplify">Simplify for Study</string>
+    <string name="ai_chat_prompt_summarize">Summarize the key ideas and structure of this map concisely.</string>
+    <string name="ai_chat_prompt_expand">Suggest practical child ideas to expand "%1$s".</string>
+    <string name="ai_chat_prompt_simplify">Explain this topic in simple, memorable bullet points for fast studying.</string>
+    <string name="ai_chat_empty_title">Chat with your mind map</string>
+    <string name="ai_chat_empty_subtitle">Ask questions, summarize branches, or tap a quick action above. Suggested nodes only apply after you approve them.</string>
+    <string name="ai_chat_input_hint">Ask about this map…</string>
+    <string name="ai_chat_send_cd">Send message</string>
+    <string name="ai_chat_suggested_nodes_header">%1$d suggested nodes ready</string>
+    <string name="ai_chat_apply_to_map">Apply to Map</string>
+    <string name="ai_chat_applied_label">Applied to map</string>
+
+    <string name="mm_entry_from_image">From Image</string>
+    <string name="mm_entry_from_pdf">From PDF</string>
+    <string name="mm_hub_card_title">Image / PDF to Mind Map</string>
+    <string name="mm_hub_card_subtitle">Optional online tool using your configured Gemini model to turn notes, whiteboard photos, or small PDFs into editable maps.</string>
+    <string name="mm_image_title">Create Map from Image</string>
+    <string name="mm_pdf_title">Create Map from PDF</string>
+    <string name="mm_image_subtitle">Pick a photo from Gallery or capture one with your camera. Images are resized safely before sending.</string>
+    <string name="mm_pdf_subtitle">Choose a PDF document up to 8 MB to extract headings and key points into a structured mind map.</string>
+    <string name="mm_action_gallery">Gallery</string>
+    <string name="mm_action_camera">Camera</string>
+    <string name="mm_action_choose_pdf">Choose PDF (max 8 MB)</string>
+    <string name="mm_image_preview_cd">Selected image preview</string>
+    <string name="mm_instruction_label">Optional focus instruction</string>
+    <string name="mm_instruction_hint">e.g. Focus on key formulas and dates</string>
+    <string name="mm_status_preparing">Preparing file safely…</string>
+    <string name="mm_status_analyzing">Analyzing with Gemini…</string>
+    <string name="mm_preview_title">Review Generated Map</string>
+    <string name="mm_preview_stats">%1$d nodes • %2$d main branches • %3$s</string>
+    <string name="mm_preview_subtitle">Edit the title below if you like, then tap Create to save it into MindFlow.</string>
+    <string name="mm_preview_branches_label">Top-level branches</string>
+    <string name="mm_error_image_load">Could not load the selected image.</string>
+    <string name="mm_error_pdf_load">Could not read the selected PDF.</string>
+    <string name="mm_error_camera">Could not open the camera for capture.</string>
+    <string name="mm_error_parse_json">Could not parse the generated mind map JSON: %1$s</string>
+    <string name="mm_error_empty_response">Gemini returned an empty mind map. Please try again.</string>
+
+    <!-- Group 10: Visual Groups, Folders, Find & Replace, and Task Tracking -->
+    <string name="sheet_group_edit_title">Edit Visual Group</string>
+    <string name="sheet_group_new_mode">New</string>
+    <string name="group_type_boundary">Boundary</string>
+    <string name="group_type_summary">Summary</string>
+    <string name="group_type_callout">Callout</string>
+    <string name="sheet_group_include_subtree">Include subtree</string>
+    <string name="sheet_group_bracket_children">Bracket children</string>
+    <string name="sheet_group_callout_hint">Callout note text</string>
+    <string name="dialog_delete_group_title">Delete visual group?</string>
+    <string name="dialog_delete_group_body">Remove “%1$s”? Nodes inside will stay intact.</string>
+
+    <string name="folder_options_cd">Folder options</string>
+    <string name="folder_edit_action">Edit folder</string>
+    <string name="folder_color_label">Folder color</string>
+    <string name="folder_icon_label">Folder icon</string>
+    <string name="folder_delete_message_with_count">Delete folder “%1$s”? All %2$d map(s) inside will move to Unfiled.</string>
+    <string name="folder_new_map_label">Save in folder</string>
+
+    <string name="menu_find_replace">Find &amp; Replace</string>
+    <string name="search_case_sensitive_label">Aa</string>
+    <string name="dialog_replace_all_title">Replace all matches?</string>
+    <string name="dialog_replace_all_body">Update %1$d node(s), replacing “%2$s” with “%3$s”. You can undo right after.</string>
+
+    <string name="task_section_title">Task Tracking</string>
+    <string name="task_done_label">Done</string>
+    <string name="task_priority_label">Priority</string>
+    <string name="priority_none">None</string>
+    <string name="priority_low">Low</string>
+    <string name="priority_medium">Medium</string>
+    <string name="priority_high">High</string>
+    <string name="priority_urgent">Urgent</string>
+    <string name="task_progress_label">Progress: %1$d%%</string>
+    <string name="task_progress_auto">Auto</string>
+    <string name="task_due_set">Set due date</string>
+    <string name="task_due_prefix">Due %1$s</string>
+    <string name="task_due_overdue">Overdue • %1$s</string>
+    <string name="task_due_clear_cd">Clear due date</string>
+    <string name="task_rollup_toggle_title">Show subtask roll-up</string>
+    <string name="task_rollup_toggle_summary">Display completed/total child tasks badge (e.g. 2/4)</string>
+
+    <string name="action_import">Import</string>
+    <string name="export_svg_copied">SVG copied to clipboard</string>
+    <string name="export_csv_copied">CSV copied to clipboard</string>
+    <string name="export_failed_generic">Export failed. Please try again.</string>
+    <string name="export_too_large">Map is too large to render. Try SVG, Markdown, or CSV.</string>
+    <string name="export_md_headings_mode">Headings + Bullets</string>
+    <string name="export_md_bullets_mode">Nested Bullets Only</string>
+    <string name="export_md_include_notes">Include notes</string>
+    <string name="export_md_include_tasks">Include task status, priority &amp; due dates</string>
+    <string name="export_bg_print_desc">Clean white background for printing and docs</string>
+    <string name="export_bg_theme_desc">Keep your current dark or light theme</string>
+
+    <string name="dashboard_import_menu_cd">Import map</string>
+    <string name="menu_import_xmind">Import from XMind (.xmind)</string>
+    <string name="menu_import_hub_offline">JSON / OPML / FreeMind Hub</string>
+    <string name="xmind_preview_title">Import XMind map</string>
+    <string name="xmind_preview_stats">%1$d nodes • Depth %2$d • %3$s</string>
+    <string name="xmind_preview_truncated_hint">Large map was trimmed safely to stay fast on device.</string>
+    <string name="xmind_pick_sheet_label">Choose sheet (%1$d found)</string>
+    <string name="xmind_importing_status">Reading XMind file…</string>
+    <string name="xmind_err_too_large">XMind file is too large (max 16 MB).</string>
+    <string name="xmind_err_empty">This archive appears to be empty or not a valid .xmind file.</string>
+    <string name="xmind_err_unsafe">This archive contains unsafe paths and was blocked.</string>
+    <string name="xmind_err_no_content">No XMind content.json or content.xml found inside the file.</string>
+    <string name="xmind_err_malformed">Could not parse this XMind file. It may be corrupted or unsupported.</string>
+    <string name="xmind_err_read_failed">Could not read the selected file.</string>
 </resources>

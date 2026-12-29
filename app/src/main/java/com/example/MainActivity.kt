@@ -153,6 +153,7 @@ class MainActivity : ComponentActivity() {
                                 backupManager = container.backupManager,
                                 appLockManager = container.appLockManager,
                                 aiConfigStorage = container.aiConfigStorage,
+                                aiChatHistoryStorage = container.aiChatHistoryStorage,
                                 geminiClient = container.geminiApiClient,
                                 driveBackupConfigStorage = container.driveBackupConfigStorage,
                                 driveBackupClient = container.driveBackupClient,

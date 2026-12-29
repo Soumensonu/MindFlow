@@ -25,8 +25,8 @@ interface FolderDao {
     @Update
     suspend fun updateFolder(folder: FolderEntity)
 
-    @Query("UPDATE folders SET name = :name, colorHex = :colorHex WHERE id = :folderId")
-    suspend fun renameFolder(folderId: Long, name: String, colorHex: String)
+    @Query("UPDATE folders SET name = :name, colorHex = :colorHex, iconKey = :iconKey WHERE id = :folderId")
+    suspend fun renameFolder(folderId: Long, name: String, colorHex: String, iconKey: String = "folder")
 
     @Query("DELETE FROM folders WHERE id = :folderId")
     suspend fun deleteFolderById(folderId: Long)

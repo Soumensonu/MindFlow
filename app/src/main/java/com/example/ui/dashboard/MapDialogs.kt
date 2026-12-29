@@ -37,6 +37,7 @@ fun MapTitleDialog(
     initialTitle: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    extraContent: (@Composable () -> Unit)? = null,
 ) {
     var fieldValue by remember(initialTitle) {
         mutableStateOf(
@@ -83,6 +84,7 @@ fun MapTitleDialog(
                         .focusRequester(focusRequester)
                         .testTag("map_title_input"),
                 )
+                extraContent?.invoke()
             }
         },
         confirmButton = {

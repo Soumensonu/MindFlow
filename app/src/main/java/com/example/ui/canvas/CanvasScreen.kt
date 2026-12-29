@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatListNumbered
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Link
@@ -65,6 +66,8 @@ import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -110,6 +113,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.NodeEntity
+import com.example.data.local.NodeGroupEntity
 import com.example.data.local.NodeGroupStyle
 import com.example.data.local.NodeGroupType
 import com.example.data.local.NodeLinkEntity
@@ -117,7 +121,11 @@ import com.example.data.local.NodeShape
 import com.example.data.media.ImageAttachmentStorage
 import com.example.data.media.VoiceNoteStorage
 import com.example.data.network.GeminiApiClient
+import com.example.data.network.GeminiResult
 import com.example.data.notifications.NodeReminderScheduler
+import com.example.data.security.AiChatHistoryStorage
+import com.example.domain.ai.AiChatScope
+import com.example.domain.ai.AiCopilotHelper
 import com.example.domain.content.NodeProgress
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodeGeometry
@@ -144,6 +152,7 @@ fun CanvasScreen(
     imageStorage: ImageAttachmentStorage,
     voiceNoteStorage: VoiceNoteStorage,
     geminiClient: GeminiApiClient,
+    chatHistoryStorage: AiChatHistoryStorage,
     initialFocusNodeId: Long? = null,
     onBack: () -> Unit,
     onOpenAiImport: (selectedNodeId: Long?, selectedNodeText: String?) -> Unit,
@@ -177,6 +186,8 @@ fun CanvasScreen(
     var outlineDeleteTarget by remember { mutableStateOf<NodeEntity?>(null) }
     var showMiniMap by remember { mutableStateOf(false) }
     var showGroupSheet by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<NodeGroupEntity?>(null) }
+    var showReplaceAllConfirm by remember { mutableStateOf(false) }
     var interMapPickerNodeId by remember { mutableStateOf<Long?>(null) }
     var aiExpandTargetNode by remember { mutableStateOf<NodeEntity?>(null) }
     var aiSummarizeTargetNode by remember { mutableStateOf<NodeEntity?>(null) }
@@ -184,6 +195,48 @@ fun CanvasScreen(
     var showBulkTagDialog by remember { mutableStateOf(false) }
     var showMoveParentDialog by remember { mutableStateOf(false) }
     var showRestoreSnapshotDialog by remember { mutableStateOf(false) }
+    var showAiChatSheet by remember { mutableStateOf(false) }
+    var showClearGhostsDialog by remember { mutableStateOf(false) }
+
+    fun triggerFindGaps(targetNodeId: Long, chatScope: AiChatScope) {
+        val activeMap = uiState.map ?: return
+        val targetNode = uiState.allNodes.firstOrNull { it.id == targetNodeId }
+        val mapContext = AiCopilotHelper.serializeMapContext(
+            mapTitle = activeMap.title,
+            nodes = uiState.allNodes,
+            checklistByNodeId = uiState.checklistByNodeId,
+            scope = chatScope,
+            selectedNodeId = if (chatScope == AiChatScope.SELECTED_NODE) targetNodeId else null,
+        )
+        scope.launch {
+            viewModel.setFindingGaps(true)
+            snackbarHostState.showSnackbar(
+                message = context.getString(R.string.ghost_finding_status),
+                duration = SnackbarDuration.Short,
+            )
+            when (
+                val res = geminiClient.findMissingGhostNodes(
+                    mapTitle = activeMap.title,
+                    mapContext = mapContext,
+                    targetNodeId = targetNodeId,
+                    targetNodeText = if (chatScope == AiChatScope.SELECTED_NODE) targetNode?.text else null,
+                )
+            ) {
+                is GeminiResult.Success -> {
+                    viewModel.setFindingGaps(false)
+                    if (res.data.isEmpty()) {
+                        snackbarHostState.showSnackbar(context.getString(R.string.ghost_none_found))
+                    } else {
+                        viewModel.showGhostNodes(res.data)
+                    }
+                }
+                is GeminiResult.Error -> {
+                    viewModel.setFindingGaps(false)
+                    snackbarHostState.showSnackbar(res.message)
+                }
+            }
+        }
+    }
 
     BackHandler(
         enabled = showStudyMode || uiState.isPresentationMode || uiState.isZenMode ||
@@ -462,6 +515,13 @@ fun CanvasScreen(
                             onLinkClick = { link -> if (!uiState.isLayoutLocked) editingLink = link },
                             onImageClick = { path -> fullscreenImagePath = path },
                             onInterMapLinkTap = onJumpToMapNode,
+                            onGroupLabelClick = { group ->
+                                editingGroup = group
+                                showGroupSheet = true
+                            },
+                            ghostNodes = uiState.ghostNodes,
+                            onAcceptGhostNode = viewModel::acceptGhostNode,
+                            onDismissGhostNode = viewModel::dismissGhostNode,
                         )
                     }
                 }
@@ -565,8 +625,10 @@ fun CanvasScreen(
                             title = uiState.map?.title.orEmpty(),
                             viewMode = uiState.viewMode,
                             isSearchOpen = uiState.isSearchOpen,
+                            isFindingGaps = uiState.isFindingGaps,
                             onBack = onBack,
                             onTitleClick = { showRenameMapDialog = true },
+                            onOpenAiChat = { showAiChatSheet = true },
                             onToggleSearch = viewModel::toggleSearch,
                             onSelectViewMode = viewModel::setViewMode,
                         )
@@ -612,7 +674,11 @@ fun CanvasScreen(
                             onToggleShowSumRollup = viewModel::toggleShowSumRollup,
                             onToggleHandDrawnStyle = viewModel::toggleHandDrawnStyle,
                             onToggleAnimatedConnectors = viewModel::toggleAnimatedConnectors,
-                            onOpenVisualGroups = { showGroupSheet = true },
+                            onOpenVisualGroups = {
+                                editingGroup = null
+                                showGroupSheet = true
+                            },
+                            onOpenFindReplace = viewModel::openSearchBar,
                             onEnterPresentation = viewModel::enterPresentationMode,
                             onEnterZenMode = viewModel::enterZenMode,
                             onEnterStudyMode = { showStudyMode = true },
@@ -624,13 +690,19 @@ fun CanvasScreen(
                             InMapSearchBar(
                                 query = uiState.searchQuery,
                                 replaceQuery = uiState.replaceQuery,
+                                caseSensitive = uiState.searchCaseSensitive,
                                 selectedFilter = uiState.searchFilter,
                                 matchCount = uiState.searchMatchNodeIds.size,
                                 activeMatchIndex = uiState.activeSearchMatchIndex,
                                 onQueryChanged = viewModel::onSearchQueryChanged,
                                 onReplaceQueryChanged = viewModel::onReplaceQueryChanged,
+                                onToggleCaseSensitive = viewModel::toggleSearchCaseSensitive,
                                 onReplaceOne = { viewModel.replaceInMap(replaceAll = false) },
-                                onReplaceAll = { viewModel.replaceInMap(replaceAll = true) },
+                                onReplaceAll = {
+                                    if (viewModel.countReplaceableNodes() > 0) {
+                                        showReplaceAllConfirm = true
+                                    }
+                                },
                                 onFilterSelected = viewModel::onSearchFilterSelected,
                                 onPrevMatch = viewModel::jumpToPreviousSearchMatch,
                                 onNextMatch = viewModel::jumpToNextSearchMatch,
@@ -770,6 +842,7 @@ fun CanvasScreen(
                     onEdit = { nodeToEditText = node },
                     onDetails = { detailsTargetNodeId = node.id },
                     onAiExpand = { aiExpandTargetNode = node },
+                    onFindGaps = { triggerFindGaps(node.id, AiChatScope.SELECTED_NODE) },
                     onGroup = { showGroupSheet = true },
                     onLink = viewModel::startLinkModeFromSelected,
                     onColor = { showColorSheet = true },
@@ -778,6 +851,30 @@ fun CanvasScreen(
                     onDelete = { showDeleteNodeDialog = true },
                 )
             }
+        }
+
+        // Floating Ghost Nodes Action Bar (Accept All / Clear All)
+        val ghostBarBottomPadding by animateDpAsState(
+            targetValue = if (hasBottomBar) 96.dp else 20.dp,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "ghost_bar_offset",
+        )
+        AnimatedVisibility(
+            visible = uiState.ghostNodes.isNotEmpty() &&
+                !uiState.isPresentationMode &&
+                uiState.viewMode == MapViewMode.CANVAS,
+            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = ghostBarBottomPadding, start = 12.dp, end = 12.dp),
+        ) {
+            GhostNodesActionBar(
+                count = uiState.ghostNodes.size,
+                onAcceptAll = viewModel::acceptAllGhostNodes,
+                onClearAll = { showClearGhostsDialog = true },
+            )
         }
 
         // Multi-Select Contextual Bottom Bar
@@ -909,6 +1006,17 @@ fun CanvasScreen(
             onSaveMath = { numericVal, unit ->
                 viewModel.updateNodeMath(detailsNode.id, numericVal, unit)
             },
+            hasChildren = detailsNode.id in uiState.nodeIdsWithChildren,
+            onSaveTaskTracking = { priority, manualProgress, dueDateMs, isTaskDone, showSubtaskRollup ->
+                viewModel.updateNodeTaskTracking(
+                    nodeId = detailsNode.id,
+                    priority = priority,
+                    manualProgress = manualProgress,
+                    dueDateMs = dueDateMs,
+                    isTaskDone = isTaskDone,
+                    showSubtaskRollup = showSubtaskRollup,
+                )
+            },
             onOpenInterMapLinkPicker = {
                 interMapPickerNodeId = detailsNode.id
             },
@@ -928,11 +1036,56 @@ fun CanvasScreen(
             selectedNodeIds = uiState.selectedNodeIds,
             allNodes = uiState.allNodes,
             existingGroups = uiState.groups,
+            initialEditingGroup = editingGroup,
             onCreateGroup = { type, style, label, colorHex, memberIds ->
                 viewModel.createVisualGroup(type, style, label, colorHex, memberIds)
             },
+            onUpdateGroup = { groupId, type, style, label, colorHex, memberIds ->
+                viewModel.updateVisualGroup(groupId, type, style, label, colorHex, memberIds)
+            },
             onDeleteGroup = viewModel::deleteVisualGroup,
-            onDismiss = { showGroupSheet = false },
+            onDismiss = {
+                showGroupSheet = false
+                editingGroup = null
+            },
+        )
+    }
+
+    if (showReplaceAllConfirm) {
+        val affectedCount = remember(
+            uiState.allNodes,
+            uiState.searchQuery,
+            uiState.searchCaseSensitive,
+        ) { viewModel.countReplaceableNodes() }
+        AlertDialog(
+            onDismissRequest = { showReplaceAllConfirm = false },
+            title = { Text(stringResource(R.string.dialog_replace_all_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.dialog_replace_all_body,
+                        affectedCount,
+                        uiState.searchQuery,
+                        uiState.replaceQuery,
+                    )
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showReplaceAllConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReplaceAllConfirm = false
+                        viewModel.replaceInMap(replaceAll = true)
+                    },
+                    modifier = Modifier.testTag("confirm_replace_all_button"),
+                ) {
+                    Text(stringResource(R.string.action_replace_all))
+                }
+            },
         )
     }
 
@@ -1113,13 +1266,42 @@ fun CanvasScreen(
             checklistCount = uiState.allChecklistItems.size,
             includeDotGrid = uiState.showDotGrid,
             loadExportJson = { viewModel.buildExportJson() },
-            loadExportMarkdown = { viewModel.buildExportMarkdown() },
+            loadExportMarkdown = { options -> viewModel.buildExportMarkdown(options) },
+            loadExportSvg = { lightBg -> viewModel.buildExportSvg(lightBg) },
+            loadExportCsv = { viewModel.buildExportCsv() },
             loadExportOpml = { viewModel.buildExportOpml() },
             loadExportFreeMind = { viewModel.buildExportFreeMind() },
             onFeedback = { msg ->
                 scope.launch { snackbarHostState.showSnackbar(msg) }
             },
             onDismiss = { showExportSheet = false },
+        )
+    }
+
+    if (showClearGhostsDialog && uiState.ghostNodes.isNotEmpty()) {
+        ClearGhostNodesConfirmDialog(
+            count = uiState.ghostNodes.size,
+            onConfirm = viewModel::clearAllGhostNodes,
+            onDismiss = { showClearGhostsDialog = false },
+        )
+    }
+
+    val chatActiveMap = uiState.map
+    if (showAiChatSheet && chatActiveMap != null) {
+        AiChatSheet(
+            mapId = chatActiveMap.id,
+            mapTitle = chatActiveMap.title,
+            nodes = uiState.allNodes,
+            checklistByNodeId = uiState.checklistByNodeId,
+            selectedNode = uiState.selectedNode,
+            geminiClient = geminiClient,
+            chatHistoryStorage = chatHistoryStorage,
+            onApplySuggestedNodes = viewModel::applyChatSuggestedNodes,
+            onTriggerFindGaps = { targetNodeId, scopeMode ->
+                showAiChatSheet = false
+                triggerFindGaps(targetNodeId, scopeMode)
+            },
+            onDismiss = { showAiChatSheet = false },
         )
     }
 }
@@ -1129,8 +1311,10 @@ private fun CanvasPrimaryTopBar(
     title: String,
     viewMode: MapViewMode,
     isSearchOpen: Boolean,
+    isFindingGaps: Boolean,
     onBack: () -> Unit,
     onTitleClick: () -> Unit,
+    onOpenAiChat: () -> Unit,
     onToggleSearch: () -> Unit,
     onSelectViewMode: (MapViewMode) -> Unit,
 ) {
@@ -1185,6 +1369,26 @@ private fun CanvasPrimaryTopBar(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(14.dp),
                 )
+            }
+
+            IconButton(
+                onClick = onOpenAiChat,
+                modifier = Modifier.testTag("canvas_ai_chat_button"),
+            ) {
+                if (isFindingGaps) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Forum,
+                        contentDescription = stringResource(R.string.ai_chat_action_cd),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             IconButton(
@@ -1280,6 +1484,7 @@ private fun CanvasUtilityBar(
     onToggleHandDrawnStyle: () -> Unit,
     onToggleAnimatedConnectors: () -> Unit,
     onOpenVisualGroups: () -> Unit,
+    onOpenFindReplace: () -> Unit,
     onEnterPresentation: () -> Unit,
     onEnterZenMode: () -> Unit,
     onEnterStudyMode: () -> Unit,
@@ -1488,6 +1693,15 @@ private fun CanvasUtilityBar(
                             modifier = Modifier.testTag("canvas_menu_ai_import"),
                         )
                         DropdownMenuItem(
+                            text = { Text(stringResource(R.string.menu_find_replace)) },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenFindReplace()
+                            },
+                            modifier = Modifier.testTag("canvas_menu_find_replace"),
+                        )
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.sheet_group_title)) },
                             leadingIcon = { Icon(Icons.Outlined.Workspaces, contentDescription = null) },
                             onClick = {
@@ -1598,11 +1812,13 @@ private fun CanvasUtilityBar(
 private fun InMapSearchBar(
     query: String,
     replaceQuery: String,
+    caseSensitive: Boolean,
     selectedFilter: MapSearchFilter,
     matchCount: Int,
     activeMatchIndex: Int,
     onQueryChanged: (String) -> Unit,
     onReplaceQueryChanged: (String) -> Unit,
+    onToggleCaseSensitive: () -> Unit,
     onReplaceOne: () -> Unit,
     onReplaceAll: () -> Unit,
     onFilterSelected: (MapSearchFilter) -> Unit,
@@ -1701,6 +1917,17 @@ private fun InMapSearchBar(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("in_map_replace_input"),
+                )
+                FilterChip(
+                    selected = caseSensitive,
+                    onClick = onToggleCaseSensitive,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.search_case_sensitive_label),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
+                    modifier = Modifier.testTag("search_case_sensitive_chip"),
                 )
                 TextButton(
                     onClick = onReplaceOne,

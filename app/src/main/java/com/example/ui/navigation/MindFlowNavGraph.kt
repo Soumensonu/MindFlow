@@ -15,6 +15,7 @@ import com.example.data.media.VoiceNoteStorage
 import com.example.data.network.GeminiApiClient
 import com.example.data.network.GoogleDriveBackupClient
 import com.example.data.repository.MindFlowRepository
+import com.example.data.security.AiChatHistoryStorage
 import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
 import com.example.data.security.DriveBackupConfigStorage
@@ -65,6 +66,7 @@ fun MindFlowNavGraph(
     backupManager: MindFlowBackupManager,
     appLockManager: AppLockManager,
     aiConfigStorage: AiConfigStorage,
+    aiChatHistoryStorage: AiChatHistoryStorage,
     geminiClient: GeminiApiClient,
     driveBackupConfigStorage: DriveBackupConfigStorage,
     driveBackupClient: GoogleDriveBackupClient,
@@ -158,6 +160,7 @@ fun MindFlowNavGraph(
                 imageStorage = imageStorage,
                 voiceNoteStorage = voiceNoteStorage,
                 geminiClient = geminiClient,
+                chatHistoryStorage = aiChatHistoryStorage,
                 initialFocusNodeId = rawFocus.takeIf { it > 0L },
                 onBack = { navController.popBackStack() },
                 onOpenAiImport = { selectedNodeId, selectedNodeText ->
@@ -242,6 +245,8 @@ fun MindFlowNavGraph(
 
             AiImportHubScreen(
                 viewModel = aiViewModel,
+                geminiClient = geminiClient,
+                onImportMultimodalDoc = { doc -> repository.importMindMapAsNewMap(doc) },
                 onBack = { navController.popBackStack() },
                 onOpenNewMap = { newMapId ->
                     navController.navigate(MindFlowRoutes.canvasRoute(newMapId)) {

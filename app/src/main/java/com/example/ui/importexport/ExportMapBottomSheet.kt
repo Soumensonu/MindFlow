@@ -23,14 +23,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Polyline
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +65,7 @@ import com.example.data.local.MindMapEntity
 import com.example.data.local.NodeEntity
 import com.example.data.local.NodeLinkEntity
 import com.example.domain.content.NodeProgress
+import com.example.domain.export.MarkdownExportOptions
 import com.example.domain.export.MindMapExportRenderer
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.MindFlowTheme
@@ -79,7 +82,9 @@ enum class ExportFormat(
     PNG("PNG", "png", "image/png"),
     JPG("JPG", "jpg", "image/jpeg"),
     PDF("PDF", "pdf", "application/pdf"),
+    SVG("SVG", "svg", "image/svg+xml"),
     MARKDOWN("Markdown", "md", "text/markdown"),
+    CSV("CSV", "csv", "text/csv"),
     JSON("JSON", "json", "application/json"),
     OPML("OPML 2.0", "opml", "text/xml"),
     FREEMIND("FreeMind (.mm)", "mm", "application/x-freemind"),
@@ -95,7 +100,9 @@ fun ExportMapBottomSheet(
     checklistCount: Int,
     includeDotGrid: Boolean,
     loadExportJson: suspend () -> String?,
-    loadExportMarkdown: suspend () -> String?,
+    loadExportMarkdown: suspend (MarkdownExportOptions) -> String?,
+    loadExportSvg: suspend (lightBackground: Boolean) -> String?,
+    loadExportCsv: suspend () -> String?,
     loadExportOpml: suspend () -> String?,
     loadExportFreeMind: suspend () -> String?,
     onFeedback: (String) -> Unit,
@@ -108,6 +115,9 @@ fun ExportMapBottomSheet(
 
     var selectedFormat by remember { mutableStateOf(ExportFormat.PNG) }
     var lightBackground by remember { mutableStateOf(!extras.isDark) }
+    var mdUseHeadings by remember { mutableStateOf(true) }
+    var mdIncludeNotes by remember { mutableStateOf(true) }
+    var mdIncludeTaskMeta by remember { mutableStateOf(true) }
     var isWorking by remember { mutableStateOf(false) }
 
     var previewText by remember { mutableStateOf<String?>(null) }
@@ -117,15 +127,36 @@ fun ExportMapBottomSheet(
 
     val copiedJsonMsg = stringResource(R.string.export_copied)
     val copiedMdMsg = stringResource(R.string.export_md_copied)
-    val savedGenericMsg = stringResource(R.string.export_saved_generic)
-
+    val copiedSvgMsg = stringResource(R.string.export_svg_copied)
+    val copiedCsvMsg = stringResource(R.string.export_csv_copied)
     val copiedXmlMsg = stringResource(R.string.export_xml_copied)
+    val savedGenericMsg = stringResource(R.string.export_saved_generic)
+    val failedGenericMsg = stringResource(R.string.export_failed_generic)
+    val tooLargeMsg = stringResource(R.string.export_too_large)
 
-    LaunchedEffect(selectedFormat) {
+    val currentMdOptions = remember(mdUseHeadings, mdIncludeNotes, mdIncludeTaskMeta) {
+        MarkdownExportOptions(
+            useHeadings = mdUseHeadings,
+            includeNotes = mdIncludeNotes,
+            includeTaskMetadata = mdIncludeTaskMeta,
+        )
+    }
+
+    LaunchedEffect(selectedFormat, lightBackground, currentMdOptions) {
         when (selectedFormat) {
             ExportFormat.MARKDOWN -> {
                 loadingPreview = true
-                previewText = loadExportMarkdown()
+                previewText = loadExportMarkdown(currentMdOptions)
+                loadingPreview = false
+            }
+            ExportFormat.SVG -> {
+                loadingPreview = true
+                previewText = loadExportSvg(lightBackground)
+                loadingPreview = false
+            }
+            ExportFormat.CSV -> {
+                loadingPreview = true
+                previewText = loadExportCsv()
                 loadingPreview = false
             }
             ExportFormat.JSON -> {
@@ -170,57 +201,78 @@ fun ExportMapBottomSheet(
                 bitmap.recycle()
             }
         } catch (_: OutOfMemoryError) {
-            onFeedback("Map is too large to render at full resolution.")
+            onFeedback(tooLargeMsg)
             null
         } catch (_: Exception) {
-            onFeedback("Export failed. Please try again.")
+            onFeedback(failedGenericMsg)
             null
         }
     }
 
     var pendingSaveFormat by remember { mutableStateOf<ExportFormat?>(null) }
 
-    val saveLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("*/*")
-    ) { uri: Uri? ->
+    suspend fun handleSaveUri(uri: Uri?) {
         val fmt = pendingSaveFormat ?: selectedFormat
         pendingSaveFormat = null
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) return
 
-        scope.launch {
-            isWorking = true
-            try {
-                val ok = when (fmt) {
-                    ExportFormat.MARKDOWN -> {
-                        val content = loadExportMarkdown() ?: return@launch
-                        writeTextToUriSafely(context, uri, content)
-                    }
-                    ExportFormat.JSON -> {
-                        val content = loadExportJson() ?: return@launch
-                        writeTextToUriSafely(context, uri, content)
-                    }
-                    ExportFormat.OPML -> {
-                        val content = loadExportOpml() ?: return@launch
-                        writeTextToUriSafely(context, uri, content)
-                    }
-                    ExportFormat.FREEMIND -> {
-                        val content = loadExportFreeMind() ?: return@launch
-                        writeTextToUriSafely(context, uri, content)
-                    }
-                    ExportFormat.PNG, ExportFormat.JPG, ExportFormat.PDF -> {
-                        val file = generateBinaryExportFile(fmt) ?: return@launch
-                        copyFileToUriSafely(context, file, uri)
-                    }
+        isWorking = true
+        try {
+            val ok = when (fmt) {
+                ExportFormat.MARKDOWN -> {
+                    val content = loadExportMarkdown(currentMdOptions) ?: return
+                    writeTextToUriSafely(context, uri, content)
                 }
-                onFeedback(if (ok) savedGenericMsg else "Could not save file.")
-                if (ok) onDismiss()
-            } finally {
-                isWorking = false
+                ExportFormat.SVG -> {
+                    val content = loadExportSvg(lightBackground) ?: return
+                    writeTextToUriSafely(context, uri, content)
+                }
+                ExportFormat.CSV -> {
+                    val content = loadExportCsv() ?: return
+                    writeTextToUriSafely(context, uri, content)
+                }
+                ExportFormat.JSON -> {
+                    val content = loadExportJson() ?: return
+                    writeTextToUriSafely(context, uri, content)
+                }
+                ExportFormat.OPML -> {
+                    val content = loadExportOpml() ?: return
+                    writeTextToUriSafely(context, uri, content)
+                }
+                ExportFormat.FREEMIND -> {
+                    val content = loadExportFreeMind() ?: return
+                    writeTextToUriSafely(context, uri, content)
+                }
+                ExportFormat.PNG, ExportFormat.JPG, ExportFormat.PDF -> {
+                    val file = generateBinaryExportFile(fmt) ?: return
+                    copyFileToUriSafely(context, file, uri)
+                }
             }
+            onFeedback(if (ok) savedGenericMsg else failedGenericMsg)
+            if (ok) onDismiss()
+        } finally {
+            isWorking = false
         }
     }
 
-    val isVisualFormat = selectedFormat in listOf(ExportFormat.PNG, ExportFormat.JPG, ExportFormat.PDF)
+    val saveMdLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri -> scope.launch { handleSaveUri(uri) } }
+
+    val saveSvgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/svg+xml")
+    ) { uri -> scope.launch { handleSaveUri(uri) } }
+
+    val saveCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri -> scope.launch { handleSaveUri(uri) } }
+
+    val saveGenericLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri -> scope.launch { handleSaveUri(uri) } }
+
+    val isRasterOrPdf = selectedFormat in listOf(ExportFormat.PNG, ExportFormat.JPG, ExportFormat.PDF)
+    val supportsBgToggle = isRasterOrPdf || selectedFormat == ExportFormat.SVG
 
     ModalBottomSheet(
         onDismissRequest = { if (!isWorking) onDismiss() },
@@ -231,6 +283,7 @@ fun ExportMapBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -261,7 +314,9 @@ fun ExportMapBottomSheet(
                             val icon = when (fmt) {
                                 ExportFormat.PNG, ExportFormat.JPG -> Icons.Outlined.Image
                                 ExportFormat.PDF -> Icons.Outlined.PictureAsPdf
+                                ExportFormat.SVG -> Icons.Outlined.Polyline
                                 ExportFormat.MARKDOWN -> Icons.Outlined.Description
+                                ExportFormat.CSV -> Icons.Outlined.TableChart
                                 ExportFormat.JSON -> Icons.Outlined.DataObject
                                 ExportFormat.OPML, ExportFormat.FREEMIND -> Icons.Outlined.Code
                             }
@@ -280,8 +335,72 @@ fun ExportMapBottomSheet(
                 if (links.isNotEmpty()) ExportStatChip("${links.size} links")
             }
 
-            // Light / Print background option for visual formats
-            AnimatedVisibility(visible = isVisualFormat) {
+            // Markdown format options (Headings + Bullets vs Nested Bullets Only, notes, task meta)
+            AnimatedVisibility(visible = selectedFormat == ExportFormat.MARKDOWN) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ) {
+                            FilterChip(
+                                selected = mdUseHeadings,
+                                onClick = { mdUseHeadings = true },
+                                label = { Text(stringResource(R.string.export_md_headings_mode)) },
+                                modifier = Modifier.testTag("export_md_mode_headings"),
+                            )
+                            FilterChip(
+                                selected = !mdUseHeadings,
+                                onClick = { mdUseHeadings = false },
+                                label = { Text(stringResource(R.string.export_md_bullets_mode)) },
+                                modifier = Modifier.testTag("export_md_mode_bullets"),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.export_md_include_notes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Switch(
+                                checked = mdIncludeNotes,
+                                onCheckedChange = { mdIncludeNotes = it },
+                                modifier = Modifier.testTag("export_md_notes_switch"),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.export_md_include_tasks),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Switch(
+                                checked = mdIncludeTaskMeta,
+                                onCheckedChange = { mdIncludeTaskMeta = it },
+                                modifier = Modifier.testTag("export_md_tasks_switch"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Light / Print background option for PNG / JPG / PDF / SVG
+            AnimatedVisibility(visible = supportsBgToggle) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -301,7 +420,10 @@ fun ExportMapBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = if (lightBackground) "Crisp paper white for printing & docs" else "Matches Dark Obsidian studio theme",
+                                text = stringResource(
+                                    if (lightBackground) R.string.export_bg_print_desc
+                                    else R.string.export_bg_theme_desc
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -316,15 +438,15 @@ fun ExportMapBottomSheet(
                 }
             }
 
-            // Live monospace preview for Markdown / JSON
-            AnimatedVisibility(visible = !isVisualFormat) {
+            // Live monospace preview for text-based formats (Markdown / SVG / CSV / JSON / OPML / FreeMind)
+            AnimatedVisibility(visible = !isRasterOrPdf) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = extras.canvasBackground,
                     border = BorderStroke(1.dp, extras.subtleBorder),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 230.dp),
+                        .heightIn(min = 110.dp, max = 210.dp),
                 ) {
                     if (loadingPreview) {
                         Box(
@@ -335,7 +457,7 @@ fun ExportMapBottomSheet(
                         }
                     } else {
                         Text(
-                            text = previewText.orEmpty(),
+                            text = previewText.orEmpty().take(6000),
                             style = TextStyle(
                                 fontFamily = JetBrainsMono,
                                 fontSize = 11.sp,
@@ -372,7 +494,7 @@ fun ExportMapBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!isVisualFormat) {
+                if (!isRasterOrPdf) {
                     OutlinedButton(
                         onClick = {
                             val content = previewText ?: return@OutlinedButton
@@ -380,6 +502,8 @@ fun ExportMapBottomSheet(
                             onFeedback(
                                 when (selectedFormat) {
                                     ExportFormat.MARKDOWN -> copiedMdMsg
+                                    ExportFormat.SVG -> copiedSvgMsg
+                                    ExportFormat.CSV -> copiedCsvMsg
                                     ExportFormat.OPML, ExportFormat.FREEMIND -> copiedXmlMsg
                                     else -> copiedJsonMsg
                                 }
@@ -408,8 +532,16 @@ fun ExportMapBottomSheet(
                                     ExportFormat.PNG, ExportFormat.JPG, ExportFormat.PDF ->
                                         generateBinaryExportFile(selectedFormat)
                                     ExportFormat.MARKDOWN -> {
-                                        val md = loadExportMarkdown() ?: return@launch
+                                        val md = loadExportMarkdown(currentMdOptions) ?: return@launch
                                         MindMapExportRenderer.writeTextToCache(context, md, "${safeBaseName}.md")
+                                    }
+                                    ExportFormat.SVG -> {
+                                        val svg = loadExportSvg(lightBackground) ?: return@launch
+                                        MindMapExportRenderer.writeTextToCache(context, svg, "${safeBaseName}.svg")
+                                    }
+                                    ExportFormat.CSV -> {
+                                        val csv = loadExportCsv() ?: return@launch
+                                        MindMapExportRenderer.writeTextToCache(context, csv, "${safeBaseName}.csv")
                                     }
                                     ExportFormat.JSON -> {
                                         val json = loadExportJson() ?: return@launch
@@ -451,7 +583,13 @@ fun ExportMapBottomSheet(
                 Button(
                     onClick = {
                         pendingSaveFormat = selectedFormat
-                        saveLauncher.launch("${safeBaseName}.${selectedFormat.extension}")
+                        val fileName = "${safeBaseName}.${selectedFormat.extension}"
+                        when (selectedFormat) {
+                            ExportFormat.MARKDOWN -> saveMdLauncher.launch(fileName)
+                            ExportFormat.SVG -> saveSvgLauncher.launch(fileName)
+                            ExportFormat.CSV -> saveCsvLauncher.launch(fileName)
+                            else -> saveGenericLauncher.launch(fileName)
+                        }
                     },
                     enabled = !isWorking,
                     shape = RoundedCornerShape(14.dp),

@@ -13,6 +13,9 @@ import com.example.data.local.NodeLinkEntity
 import com.example.data.local.NodeShape
 import com.example.data.network.AiTopicSuggestion
 import com.example.data.repository.MindFlowRepository
+import com.example.domain.ai.AiSuggestedNodeEdit
+import com.example.domain.ai.GhostNodeDraft
+import com.example.domain.ai.GhostNodeItem
 import com.example.domain.ai.ParsedMindMapDocument
 import com.example.domain.backup.MapSafetySnapshotStorage
 import com.example.domain.backup.SafetySnapshotMeta
@@ -93,6 +96,7 @@ data class CanvasUiState(
     val isSearchOpen: Boolean = false,
     val searchQuery: String = "",
     val replaceQuery: String = "",
+    val searchCaseSensitive: Boolean = false,
     val searchFilter: MapSearchFilter = MapSearchFilter.ALL,
     val searchMatchNodeIds: List<Long> = emptyList(),
     val activeSearchMatchIndex: Int = -1,
@@ -106,6 +110,8 @@ data class CanvasUiState(
     val canRedo: Boolean = false,
     val showDotGrid: Boolean = true,
     val lastSnapshotMeta: SafetySnapshotMeta? = null,
+    val ghostNodes: List<GhostNodeItem> = emptyList(),
+    val isFindingGaps: Boolean = false,
     val isLoading: Boolean = true,
 ) {
     val selectedNodeId: Long?
@@ -157,6 +163,7 @@ private data class CanvasControlState(
     val isSearchOpen: Boolean = false,
     val searchQuery: String = "",
     val replaceQuery: String = "",
+    val searchCaseSensitive: Boolean = false,
     val searchFilter: MapSearchFilter = MapSearchFilter.ALL,
     val activeSearchMatchIndex: Int = 0,
     val highlightedNodeId: Long? = null,
@@ -166,6 +173,8 @@ private data class CanvasControlState(
     val isZenMode: Boolean = false,
     val historyVersion: Int = 0,
     val lastSnapshotMeta: SafetySnapshotMeta? = null,
+    val ghostNodes: List<GhostNodeItem> = emptyList(),
+    val isFindingGaps: Boolean = false,
 )
 
 class CanvasViewModel(
@@ -238,6 +247,7 @@ class CanvasViewModel(
                 checklistByNodeId = checklistByNodeId,
                 query = control.searchQuery,
                 filter = control.searchFilter,
+                caseSensitive = control.searchCaseSensitive,
             )
         } else {
             emptyList()
@@ -280,6 +290,7 @@ class CanvasViewModel(
             isSearchOpen = control.isSearchOpen,
             searchQuery = control.searchQuery,
             replaceQuery = control.replaceQuery,
+            searchCaseSensitive = control.searchCaseSensitive,
             searchFilter = control.searchFilter,
             searchMatchNodeIds = matchIds,
             activeSearchMatchIndex = clampedMatchIdx,
@@ -293,6 +304,8 @@ class CanvasViewModel(
             canRedo = undoManager.canRedo,
             showDotGrid = showDotGrid,
             lastSnapshotMeta = control.lastSnapshotMeta,
+            ghostNodes = control.ghostNodes,
+            isFindingGaps = control.isFindingGaps,
             isLoading = false,
         )
     }.stateIn(
@@ -498,6 +511,16 @@ class CanvasViewModel(
         _controlState.update { it.copy(searchQuery = query, activeSearchMatchIndex = 0) }
     }
 
+    fun openSearchBar() {
+        _controlState.update { it.copy(isSearchOpen = true) }
+    }
+
+    fun toggleSearchCaseSensitive() {
+        _controlState.update {
+            it.copy(searchCaseSensitive = !it.searchCaseSensitive, activeSearchMatchIndex = 0)
+        }
+    }
+
     fun onSearchFilterSelected(filter: MapSearchFilter) {
         _controlState.update { it.copy(searchFilter = filter, activeSearchMatchIndex = 0) }
     }
@@ -541,8 +564,10 @@ class CanvasViewModel(
         checklistByNodeId: Map<Long, List<NodeChecklistItemEntity>>,
         query: String,
         filter: MapSearchFilter,
+        caseSensitive: Boolean = false,
     ): List<Long> {
-        val q = query.trim().lowercase()
+        val q = query.trim()
+        val ignoreCase = !caseSensitive
         return nodes.filter { node ->
             val tags = NodeTagsCodec.decode(node.tagsJson)
             val tagsLower = tags.map { it.lowercase() }
@@ -550,21 +575,21 @@ class CanvasViewModel(
 
             val passesFilter = when (filter) {
                 MapSearchFilter.ALL -> true
-                MapSearchFilter.URGENT -> "urgent" in tagsLower
-                MapSearchFilter.PENDING -> "pending" in tagsLower
-                MapSearchFilter.DONE -> "done" in tagsLower
+                MapSearchFilter.URGENT -> "urgent" in tagsLower || node.priorityEnum == com.example.data.local.NodePriority.URGENT
+                MapSearchFilter.PENDING -> "pending" in tagsLower || (!node.isTaskDone && node.manualProgress != null && node.manualProgress < 100)
+                MapSearchFilter.DONE -> "done" in tagsLower || node.isTaskDone || (node.manualProgress == 100)
                 MapSearchFilter.HAS_NOTES -> node.note.isNotBlank()
-                MapSearchFilter.HAS_TASKS -> items.isNotEmpty()
+                MapSearchFilter.HAS_TASKS -> items.isNotEmpty() || node.priorityEnum.isVisibleBadge || node.hasDueDate || node.manualProgress != null || node.isTaskDone
             }
             if (!passesFilter) return@filter false
 
             if (q.isEmpty()) return@filter true
 
-            node.text.contains(q, ignoreCase = true) ||
-                node.note.contains(q, ignoreCase = true) ||
-                node.iconEmoji.contains(q, ignoreCase = true) ||
-                tags.any { it.contains(q, ignoreCase = true) } ||
-                items.any { it.text.contains(q, ignoreCase = true) }
+            node.text.contains(q, ignoreCase = ignoreCase) ||
+                node.note.contains(q, ignoreCase = ignoreCase) ||
+                node.iconEmoji.contains(q, ignoreCase = ignoreCase) ||
+                tags.any { it.contains(q, ignoreCase = ignoreCase) } ||
+                items.any { it.text.contains(q, ignoreCase = ignoreCase) }
         }.map { it.id }
     }
 
@@ -1047,7 +1072,13 @@ class CanvasViewModel(
     // -------------------------------------------------------------------------
     suspend fun buildExportJson(): String? = repository.buildMapExportJson(mapId)
 
-    suspend fun buildExportMarkdown(): String? = repository.buildMapMarkdown(mapId)
+    suspend fun buildExportMarkdown(
+        options: com.example.domain.export.MarkdownExportOptions = com.example.domain.export.MarkdownExportOptions(),
+    ): String? = repository.buildMapMarkdown(mapId, options)
+
+    suspend fun buildExportSvg(lightBackground: Boolean): String? = repository.buildMapSvg(mapId, lightBackground)
+
+    suspend fun buildExportCsv(): String? = repository.buildMapCsv(mapId)
 
     suspend fun buildExportOpml(): String? = repository.buildMapOpml(mapId)
 
@@ -1244,6 +1275,7 @@ class CanvasViewModel(
                 replacement = r,
                 replaceAll = replaceAll,
                 targetNodeId = targetId,
+                caseSensitive = state.searchCaseSensitive,
             )
             if (count == 0) {
                 undoManager.discardLastUndo()
@@ -1252,6 +1284,17 @@ class CanvasViewModel(
             } else {
                 _events.tryEmit(CanvasEvent.ShowSnackbar("Replaced in $count node(s) — Undo reverts."))
             }
+        }
+    }
+
+    fun countReplaceableNodes(): Int {
+        val state = uiState.value
+        val q = state.searchQuery.trim()
+        if (q.isEmpty()) return 0
+        val ignoreCase = !state.searchCaseSensitive
+        return state.allNodes.count { node ->
+            node.text.contains(q, ignoreCase = ignoreCase) ||
+                node.note.contains(q, ignoreCase = ignoreCase)
         }
     }
 
@@ -1281,6 +1324,37 @@ class CanvasViewModel(
         recordUndoPoint()
         viewModelScope.launch {
             repository.updateNodeMath(mapId, nodeId, numericValue, numericUnit)
+        }
+    }
+
+    fun updateNodeTaskTracking(
+        nodeId: Long,
+        priority: String,
+        manualProgress: Int?,
+        dueDateMs: Long?,
+        isTaskDone: Boolean,
+        showSubtaskRollup: Boolean,
+    ) {
+        val existing = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
+        val normalizedProgress = manualProgress?.coerceIn(0, 100)
+        val normalizedDue = dueDateMs?.takeIf { it > 0L }
+        if (existing.priority == priority &&
+            existing.manualProgress == normalizedProgress &&
+            existing.dueDateMs == normalizedDue &&
+            existing.isTaskDone == isTaskDone &&
+            existing.showSubtaskRollup == showSubtaskRollup
+        ) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.updateNodeTaskTracking(
+                mapId = mapId,
+                nodeId = nodeId,
+                priority = priority,
+                manualProgress = normalizedProgress,
+                dueDateMs = normalizedDue,
+                isTaskDone = isTaskDone,
+                showSubtaskRollup = showSubtaskRollup,
+            )
         }
     }
 
@@ -1327,6 +1401,31 @@ class CanvasViewModel(
                 )
             )
             _events.tryEmit(CanvasEvent.ShowSnackbar("${type.label} created."))
+        }
+    }
+
+    fun updateVisualGroup(
+        groupId: Long,
+        type: NodeGroupType,
+        style: NodeGroupStyle,
+        label: String,
+        colorHex: String,
+        memberNodeIds: List<Long>,
+    ) {
+        val existing = uiState.value.groups.firstOrNull { it.id == groupId } ?: return
+        if (memberNodeIds.isEmpty()) return
+        recordUndoPoint()
+        viewModelScope.launch {
+            repository.updateGroup(
+                existing.copy(
+                    type = type.storageKey,
+                    style = style.storageKey,
+                    label = label.trim(),
+                    colorHex = colorHex,
+                    memberNodeIdsJson = NodeGroupIdsCodec.encode(memberNodeIds),
+                )
+            )
+            _events.tryEmit(CanvasEvent.ShowSnackbar("${type.label} updated."))
         }
     }
 
@@ -1386,6 +1485,168 @@ class CanvasViewModel(
                 imagePath = node.imagePath,
             )
             _events.tryEmit(CanvasEvent.ShowSnackbar("Summary saved to node notes."))
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Group 9: Ghost Nodes ("What am I missing?") — transient until accepted
+    // -------------------------------------------------------------------------
+    fun setFindingGaps(loading: Boolean) {
+        _controlState.update { it.copy(isFindingGaps = loading) }
+    }
+
+    fun showGhostNodes(drafts: List<GhostNodeDraft>) {
+        val allNodes = uiState.value.allNodes
+        if (allNodes.isEmpty() || drafts.isEmpty()) return
+        val fallbackParent = allNodes.firstOrNull { it.isMainRoot } ?: allNodes.first()
+        val existingByParent = allNodes.groupBy { it.parentId }
+        val existingGhosts = _controlState.value.ghostNodes.toMutableList()
+
+        val layoutDirection = if (uiState.value.layoutType == MapLayoutType.TREE_LEFT) -1f else 1f
+        val cycleColors = com.example.domain.layout.NodePalette.branchCycleHexes
+
+        val newItems = mutableListOf<GhostNodeItem>()
+        val placedCountByParent = existingGhosts.groupingBy { it.parentId }.eachCount().toMutableMap()
+
+        drafts.forEachIndexed { idx, draft ->
+            val parent = allNodes.firstOrNull { it.id == draft.parentId } ?: fallbackParent
+            val existingTitleMatch = existingGhosts.any {
+                it.parentId == parent.id && it.title.equals(draft.title, ignoreCase = true)
+            }
+            if (existingTitleMatch) return@forEachIndexed
+
+            val siblingCount = existingByParent[parent.id]?.size ?: 0
+            val ghostIdx = placedCountByParent.getOrDefault(parent.id, 0)
+            placedCountByParent[parent.id] = ghostIdx + 1
+
+            val offsetX = layoutDirection * 255f
+            val totalOffsetSlot = ghostIdx - 1
+            val offsetY = ((siblingCount.coerceAtMost(3) * 14f) + totalOffsetSlot * 92f)
+            val colorHex = if (parent.isMainRoot) {
+                cycleColors[(siblingCount + idx) % cycleColors.size]
+            } else {
+                parent.colorHex
+            }
+
+            newItems.add(
+                GhostNodeItem(
+                    parentId = parent.id,
+                    title = draft.title.trim(),
+                    note = draft.note.trim(),
+                    emoji = draft.emoji.trim(),
+                    posX = parent.posX + offsetX,
+                    posY = parent.posY + offsetY,
+                    colorHex = colorHex,
+                )
+            )
+        }
+
+        if (newItems.isNotEmpty()) {
+            _controlState.update { state ->
+                state.copy(ghostNodes = state.ghostNodes + newItems)
+            }
+            _events.tryEmit(CanvasEvent.FitToScreen)
+        }
+    }
+
+    fun dismissGhostNode(ghostId: String) {
+        _controlState.update { state ->
+            state.copy(ghostNodes = state.ghostNodes.filterNot { it.id == ghostId })
+        }
+    }
+
+    fun clearAllGhostNodes() {
+        _controlState.update { it.copy(ghostNodes = emptyList()) }
+    }
+
+    fun acceptGhostNode(ghostId: String) {
+        val ghost = _controlState.value.ghostNodes.firstOrNull { it.id == ghostId } ?: return
+        val allNodes = uiState.value.allNodes
+        val parent = allNodes.firstOrNull { it.id == ghost.parentId }
+            ?: allNodes.firstOrNull { it.isMainRoot }
+            ?: return
+        recordUndoPoint()
+        _controlState.update { state ->
+            state.copy(ghostNodes = state.ghostNodes.filterNot { it.id == ghostId })
+        }
+        viewModelScope.launch {
+            val inserted = repository.addAiExpandedChildren(
+                mapId = mapId,
+                parent = parent,
+                items = listOf(
+                    AiTopicSuggestion(
+                        text = ghost.title,
+                        emoji = ghost.emoji,
+                        note = ghost.note,
+                        selected = true,
+                    )
+                ),
+                layoutType = uiState.value.layoutType,
+                measuredSizesDp = _measuredSizesDp.toMap(),
+            )
+            if (inserted.isNotEmpty()) {
+                _events.tryEmit(CanvasEvent.ShowUndoSnackbar("Accepted \"${ghost.title}\""))
+            }
+        }
+    }
+
+    fun acceptAllGhostNodes() {
+        val pending = _controlState.value.ghostNodes
+        if (pending.isEmpty()) return
+        val allNodes = uiState.value.allNodes
+        val fallbackParent = allNodes.firstOrNull { it.isMainRoot } ?: return
+        saveSafetySnapshot("Accept ${pending.size} AI Ghost Nodes")
+        recordUndoPoint()
+        _controlState.update { it.copy(ghostNodes = emptyList()) }
+
+        viewModelScope.launch {
+            var acceptedCount = 0
+            val grouped = pending.groupBy { it.parentId }
+            for ((parentId, items) in grouped) {
+                val parent = allNodes.firstOrNull { it.id == parentId } ?: fallbackParent
+                val inserted = repository.addAiExpandedChildren(
+                    mapId = mapId,
+                    parent = parent,
+                    items = items.map { g ->
+                        AiTopicSuggestion(text = g.title, emoji = g.emoji, note = g.note, selected = true)
+                    },
+                    layoutType = uiState.value.layoutType,
+                    measuredSizesDp = _measuredSizesDp.toMap(),
+                )
+                acceptedCount += inserted.size
+            }
+            if (acceptedCount > 0) {
+                _events.tryEmit(CanvasEvent.ShowUndoSnackbar("Added $acceptedCount AI node(s)"))
+            }
+        }
+    }
+
+    fun applyChatSuggestedNodes(edits: List<AiSuggestedNodeEdit>) {
+        if (edits.isEmpty()) return
+        val allNodes = uiState.value.allNodes
+        val fallbackParent = allNodes.firstOrNull { it.isMainRoot } ?: return
+        saveSafetySnapshot("AI Chat apply (${edits.size} nodes)")
+        recordUndoPoint()
+
+        viewModelScope.launch {
+            var addedCount = 0
+            val grouped = edits.groupBy { it.parentId }
+            for ((parentId, items) in grouped) {
+                val parent = allNodes.firstOrNull { it.id == parentId } ?: fallbackParent
+                val inserted = repository.addAiExpandedChildren(
+                    mapId = mapId,
+                    parent = parent,
+                    items = items.map { e ->
+                        AiTopicSuggestion(text = e.title, emoji = e.emoji, note = e.note, selected = true)
+                    },
+                    layoutType = uiState.value.layoutType,
+                    measuredSizesDp = _measuredSizesDp.toMap(),
+                )
+                addedCount += inserted.size
+            }
+            if (addedCount > 0) {
+                _events.tryEmit(CanvasEvent.ShowUndoSnackbar("Added $addedCount node(s) from AI Chat"))
+            }
         }
     }
 

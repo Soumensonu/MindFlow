@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.SubdirectoryArrowRight
 import androidx.compose.material.icons.outlined.UnfoldLess
@@ -60,6 +61,7 @@ fun ContextualToolbar(
     onEdit: () -> Unit,
     onDetails: () -> Unit,
     onAiExpand: (() -> Unit)? = null,
+    onFindGaps: (() -> Unit)? = null,
     onGroup: (() -> Unit)? = null,
     onLink: () -> Unit,
     onColor: () -> Unit,
@@ -129,6 +131,16 @@ fun ContextualToolbar(
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = onAiExpand,
                     testTag = "toolbar_ai_expand",
+                )
+            }
+            if (onFindGaps != null) {
+                ToolbarActionButton(
+                    icon = Icons.Outlined.Psychology,
+                    label = stringResource(R.string.ghost_toolbar_action),
+                    enabled = !isLayoutLocked,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    onClick = onFindGaps,
+                    testTag = "toolbar_find_gaps",
                 )
             }
             if (onGroup != null) {

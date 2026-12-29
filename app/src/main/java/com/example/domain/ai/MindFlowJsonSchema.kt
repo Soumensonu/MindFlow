@@ -43,6 +43,9 @@ data class ParsedMindNode(
     val checklistDoneFlags: List<Boolean> = emptyList(),
     val children: List<ParsedMindNode> = emptyList(),
     val isCollapsed: Boolean = false,
+    val priority: String = "NONE",
+    val manualProgress: Int? = null,
+    val isTaskDone: Boolean = false,
 )
 
 data class ParsedMindLink(

@@ -52,6 +52,14 @@ data class NodeEntity(
     @ColumnInfo(defaultValue = "0")
     val voiceNoteDurationMs: Long = 0L,
     val reminderAtMs: Long? = null,
+    @ColumnInfo(defaultValue = "NONE")
+    val priority: String = NodePriority.NONE.storageKey,
+    val manualProgress: Int? = null,
+    val dueDateMs: Long? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isTaskDone: Boolean = false,
+    @ColumnInfo(defaultValue = "1")
+    val showSubtaskRollup: Boolean = true,
 ) {
     /** True only for the primary Root node (excludes standalone Floating Nodes). */
     val isMainRoot: Boolean get() = parentId == null && !isFloating
@@ -61,6 +69,13 @@ data class NodeEntity(
     val hasVoiceNote: Boolean get() = !voiceNotePath.isNullOrBlank()
 
     val hasReminder: Boolean get() = reminderAtMs != null && reminderAtMs > 0L
+
+    val priorityEnum: NodePriority get() = NodePriority.fromKey(priority)
+
+    val hasDueDate: Boolean get() = dueDateMs != null && dueDateMs > 0L
+
+    val isOverdue: Boolean
+        get() = dueDateMs != null && dueDateMs > 0L && !isTaskDone && dueDateMs < System.currentTimeMillis()
 
     val interMapDeepLinkUri: String?
         get() = if (linkedMapId != null && linkedNodeId != null) {

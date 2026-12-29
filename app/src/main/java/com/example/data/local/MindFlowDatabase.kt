@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FolderEntity::class,
         NodeGroupEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class MindFlowDatabase : RoomDatabase() {
@@ -150,6 +150,22 @@ abstract class MindFlowDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration from Group 7B–9 schema (v5) to Group 10 schema (v6).
+         * Adds folder icon metadata and node task priority, manual progress, due date, done flag,
+         * and parent subtask roll-up toggle while keeping all existing maps, nodes, groups, and folders intact.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `folders` ADD COLUMN `iconKey` TEXT NOT NULL DEFAULT 'folder'")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `priority` TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `manualProgress` INTEGER")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `dueDateMs` INTEGER")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `isTaskDone` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `nodes` ADD COLUMN `showSubtaskRollup` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MindFlowDatabase? = null
 
@@ -160,7 +176,13 @@ abstract class MindFlowDatabase : RoomDatabase() {
                     MindFlowDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

@@ -44,12 +44,15 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PlaylistAddCheck
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -85,10 +88,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.network.GeminiApiClient
 import com.example.domain.ai.AiPromptMode
 import com.example.domain.ai.JsonValidationResult
 import com.example.domain.ai.ParsedMindMapDocument
 import com.example.domain.layout.MapLayoutType
+import com.example.ui.canvas.MultimodalImportDialog
+import com.example.ui.canvas.MultimodalSourceMode
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.MindFlowTheme
 import com.example.ui.viewmodel.AiImportEvent
@@ -105,6 +111,8 @@ fun AiImportHubScreen(
     onBack: () -> Unit,
     onOpenNewMap: (Long) -> Unit,
     onAttachToCanvas: (suspend (parentNodeId: Long, document: ParsedMindMapDocument) -> Boolean)? = null,
+    geminiClient: GeminiApiClient? = null,
+    onImportMultimodalDoc: (suspend (ParsedMindMapDocument) -> Long)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val extras = MindFlowTheme.extras
@@ -112,6 +120,7 @@ fun AiImportHubScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showPromptPreview by remember { mutableStateOf(false) }
+    var multimodalMode by remember { mutableStateOf<MultimodalSourceMode?>(null) }
 
     val promptCopiedMsg = stringResource(R.string.ai_hub_prompt_copied)
     val clipboardEmptyMsg = stringResource(R.string.ai_hub_clipboard_empty)
@@ -221,6 +230,51 @@ fun AiImportHubScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                // =============================================================
+                // OPTIONAL ONLINE — Image / PDF to Mind Map (Gemini Multimodal)
+                // =============================================================
+                if (geminiClient != null && onImportMultimodalDoc != null) {
+                    HubSectionCard(
+                        stepTitle = stringResource(R.string.mm_hub_card_title),
+                        icon = Icons.Outlined.Image,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.mm_hub_card_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { multimodalMode = MultimodalSourceMode.IMAGE },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("ai_hub_from_image_button"),
+                            ) {
+                                Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.mm_entry_from_image), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { multimodalMode = MultimodalSourceMode.PDF },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("ai_hub_from_pdf_button"),
+                            ) {
+                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.mm_entry_from_pdf), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+
                 // =============================================================
                 // STEP 1 — 1-Tap Copy AI Prompt Card
                 // =============================================================
@@ -638,6 +692,25 @@ fun AiImportHubScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
             }
+        }
+    }
+
+    val activeGemini = geminiClient
+    val activeImporter = onImportMultimodalDoc
+    multimodalMode?.let { mode ->
+        if (activeGemini != null && activeImporter != null) {
+            MultimodalImportDialog(
+                initialMode = mode,
+                geminiClient = activeGemini,
+                onMapCreated = { doc ->
+                    multimodalMode = null
+                    scope.launch {
+                        val mapId = activeImporter(doc)
+                        onOpenNewMap(mapId)
+                    }
+                },
+                onDismiss = { multimodalMode = null },
+            )
         }
     }
 }

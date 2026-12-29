@@ -7,6 +7,7 @@ import com.example.data.local.MindFlowDatabase
 import com.example.data.local.MindMapEntity
 import com.example.data.local.NodeChecklistItemEntity
 import com.example.data.local.NodeEntity
+import com.example.data.local.NodeGroupEntity
 import com.example.data.local.NodeLinkEntity
 import com.example.data.local.NodeShape
 import com.example.data.preferences.AppLanguage
@@ -17,8 +18,12 @@ import com.example.domain.ai.MindFlowJsonCodec
 import com.example.domain.ai.ParsedMindLink
 import com.example.domain.ai.ParsedMindMapDocument
 import com.example.domain.ai.ParsedMindNode
+import com.example.domain.content.NodeProgressCalculator
 import com.example.domain.content.NodeTagsCodec
+import com.example.domain.export.MarkdownExportOptions
 import com.example.domain.export.MarkdownExporter
+import com.example.domain.export.MindMapCsvExporter
+import com.example.domain.export.MindMapSvgExporter
 import com.example.domain.export.MindMapXmlCodec
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodeGeometry
@@ -57,6 +62,8 @@ data class MapExportData(
     val nodes: List<NodeEntity>,
     val checklistItems: List<NodeChecklistItemEntity>,
     val links: List<NodeLinkEntity>,
+    val groups: List<NodeGroupEntity> = emptyList(),
+    val folderName: String = "",
 )
 
 class MindFlowRepository(
@@ -107,7 +114,7 @@ class MindFlowRepository(
 
     fun observeFolders(): Flow<List<FolderEntity>> = folderDao.observeAllFolders()
 
-    suspend fun createFolder(name: String, colorHex: String): Long? {
+    suspend fun createFolder(name: String, colorHex: String, iconKey: String = "folder"): Long? {
         val clean = name.trim()
         if (clean.isEmpty()) return null
         return folderDao.insertFolder(
@@ -115,14 +122,15 @@ class MindFlowRepository(
                 name = clean,
                 colorHex = colorHex,
                 createdAt = System.currentTimeMillis(),
+                iconKey = iconKey.ifBlank { "folder" },
             )
         )
     }
 
-    suspend fun renameFolder(folderId: Long, name: String, colorHex: String) {
+    suspend fun renameFolder(folderId: Long, name: String, colorHex: String, iconKey: String = "folder") {
         val clean = name.trim()
         if (clean.isEmpty()) return
-        folderDao.renameFolder(folderId, clean, colorHex)
+        folderDao.renameFolder(folderId, clean, colorHex, iconKey.ifBlank { "folder" })
     }
 
     /** Safely deletes a folder while unfiling its maps instead of deleting user data. */
@@ -262,22 +270,48 @@ class MindFlowRepository(
         }
     }
 
+    suspend fun updateNodeTaskTracking(
+        mapId: Long,
+        nodeId: Long,
+        priority: String,
+        manualProgress: Int?,
+        dueDateMs: Long?,
+        isTaskDone: Boolean,
+        showSubtaskRollup: Boolean,
+    ) {
+        database.withTransaction {
+            val node = nodeDao.getNodeById(nodeId) ?: return@withTransaction
+            nodeDao.updateNode(
+                node.copy(
+                    priority = priority.ifBlank { "NONE" },
+                    manualProgress = manualProgress?.coerceIn(0, 100),
+                    dueDateMs = dueDateMs?.takeIf { it > 0L },
+                    isTaskDone = isTaskDone,
+                    showSubtaskRollup = showSubtaskRollup,
+                )
+            )
+            touchMapAndNotify(mapId)
+        }
+    }
+
     suspend fun replaceTextInMap(
         mapId: Long,
         query: String,
         replacement: String,
         replaceAll: Boolean,
         targetNodeId: Long? = null,
+        caseSensitive: Boolean = false,
     ): Int {
         if (query.isBlank()) return 0
         return database.withTransaction {
             val nodes = nodeDao.getNodesForMap(mapId)
             var count = 0
             val updated = mutableListOf<NodeEntity>()
+            val ignoreCase = !caseSensitive
             for (node in nodes) {
                 if (!replaceAll && targetNodeId != null && node.id != targetNodeId) continue
-                val newText = node.text.replace(query, replacement, ignoreCase = true)
-                val newNote = node.note.replace(query, replacement, ignoreCase = true)
+                val newText = node.text.replace(query, replacement, ignoreCase = ignoreCase)
+                val newNote = node.note.replace(query, replacement, ignoreCase = ignoreCase)
                 if (newText != node.text || newNote != node.note) {
                     updated.add(node.copy(text = newText, note = newNote))
                     count++
@@ -1077,6 +1111,7 @@ class MindFlowRepository(
         document: ParsedMindMapDocument,
         titleOverride: String? = null,
         layoutOverride: MapLayoutType? = null,
+        folderId: Long? = null,
     ): Long = withContext(Dispatchers.IO) {
         val finalTitle = titleOverride?.trim()?.ifEmpty { document.title } ?: document.title
         val finalLayout = layoutOverride ?: document.layout
@@ -1090,6 +1125,7 @@ class MindFlowRepository(
                     isPinned = false,
                     createdAt = now,
                     updatedAt = now,
+                    folderId = folderId,
                 )
             )
 
@@ -1133,6 +1169,9 @@ class MindFlowRepository(
                         url = spec.url,
                         iconEmoji = spec.emoji,
                         tagsJson = NodeTagsCodec.encode(spec.tags),
+                        priority = spec.priority,
+                        manualProgress = spec.manualProgress,
+                        isTaskDone = spec.isTaskDone,
                     )
                 )
 
@@ -1348,11 +1387,14 @@ class MindFlowRepository(
     suspend fun getMapExportData(mapId: Long): MapExportData? = withContext(Dispatchers.IO) {
         database.withTransaction {
             val map = mapDao.getMapById(mapId) ?: return@withTransaction null
+            val folderName = map.folderId?.let { fId -> folderDao.getFolderById(fId)?.name }.orEmpty()
             MapExportData(
                 map = map,
                 nodes = nodeDao.getNodesForMap(mapId),
                 checklistItems = checklistDao.getChecklistItemsForMap(mapId),
                 links = linkDao.getLinksForMap(mapId),
+                groups = groupDao.getGroupsForMap(mapId),
+                folderName = folderName,
             )
         }
     }
@@ -1367,13 +1409,44 @@ class MindFlowRepository(
         )
     }
 
-    suspend fun buildMapMarkdown(mapId: Long): String? = withContext(Dispatchers.Default) {
+    suspend fun buildMapMarkdown(
+        mapId: Long,
+        options: MarkdownExportOptions = MarkdownExportOptions(),
+    ): String? = withContext(Dispatchers.Default) {
         val data = getMapExportData(mapId) ?: return@withContext null
         MarkdownExporter.export(
             map = data.map,
             nodes = data.nodes,
             checklistItems = data.checklistItems,
             links = data.links,
+            options = options,
+        )
+    }
+
+    suspend fun buildMapSvg(
+        mapId: Long,
+        lightBackground: Boolean,
+    ): String? = withContext(Dispatchers.Default) {
+        val data = getMapExportData(mapId) ?: return@withContext null
+        val checklistByNodeId = data.checklistItems.groupBy { it.nodeId }
+        val progressMap = NodeProgressCalculator.compute(data.nodes, checklistByNodeId)
+        MindMapSvgExporter.export(
+            map = data.map,
+            allNodes = data.nodes,
+            links = data.links,
+            groups = data.groups,
+            progressByNodeId = progressMap,
+            lightBackground = lightBackground,
+        )
+    }
+
+    suspend fun buildMapCsv(mapId: Long): String? = withContext(Dispatchers.Default) {
+        val data = getMapExportData(mapId) ?: return@withContext null
+        MindMapCsvExporter.export(
+            map = data.map,
+            nodes = data.nodes,
+            checklistItems = data.checklistItems,
+            folderName = data.folderName,
         )
     }
 

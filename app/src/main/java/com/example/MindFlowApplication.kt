@@ -8,6 +8,7 @@ import com.example.data.network.GeminiApiClient
 import com.example.data.network.GoogleDriveBackupClient
 import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.MindFlowRepository
+import com.example.data.security.AiChatHistoryStorage
 import com.example.data.security.AiConfigStorage
 import com.example.data.security.AppLockManager
 import com.example.data.security.DriveBackupConfigStorage
@@ -37,6 +38,9 @@ class AppContainer(application: Application) {
     }
     val aiConfigStorage: AiConfigStorage by lazy {
         AiConfigStorage(application)
+    }
+    val aiChatHistoryStorage: AiChatHistoryStorage by lazy {
+        AiChatHistoryStorage(application)
     }
     val geminiApiClient: GeminiApiClient by lazy {
         GeminiApiClient(application, aiConfigStorage)

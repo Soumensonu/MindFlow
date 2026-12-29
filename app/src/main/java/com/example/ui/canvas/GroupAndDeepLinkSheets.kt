@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,12 +20,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +65,7 @@ import com.example.data.local.NodeGroupEntity
 import com.example.data.local.NodeGroupStyle
 import com.example.data.local.NodeGroupType
 import com.example.domain.content.NodeGroupIdsCodec
+import com.example.domain.layout.NodeGeometry
 import com.example.domain.layout.NodePalette
 import com.example.ui.theme.MindFlowTheme
 
@@ -73,8 +79,10 @@ private val GROUP_COLORS = listOf(
 )
 
 /**
- * Bottom sheet to create or manage visual groupings:
- * BOUNDARY (rounded/dashed box), SUMMARY (curly brace + label), CALLOUT (speech bubble).
+ * Bottom sheet to create, edit, or safely delete visual groupings:
+ * BOUNDARY (rounded/dashed box enclosing node or subtree),
+ * SUMMARY (curly brace + label over selected nodes or children),
+ * CALLOUT (speech bubble attached to a node).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,20 +90,54 @@ fun VisualGroupSheet(
     selectedNodeIds: Set<Long>,
     allNodes: List<NodeEntity>,
     existingGroups: List<NodeGroupEntity>,
+    initialEditingGroup: NodeGroupEntity? = null,
     onCreateGroup: (type: NodeGroupType, style: NodeGroupStyle, label: String, colorHex: String, memberIds: List<Long>) -> Unit,
+    onUpdateGroup: (groupId: Long, type: NodeGroupType, style: NodeGroupStyle, label: String, colorHex: String, memberIds: List<Long>) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteGroup: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val extras = MindFlowTheme.extras
 
-    var type by remember { mutableStateOf(NodeGroupType.BOUNDARY) }
-    var style by remember { mutableStateOf(NodeGroupStyle.DASHED) }
-    var label by remember { mutableStateOf("") }
-    var colorHex by remember { mutableStateOf(GROUP_COLORS.first()) }
-    val memberIds = remember(selectedNodeIds, allNodes) {
-        if (selectedNodeIds.isNotEmpty()) selectedNodeIds.toList()
-        else allNodes.take(1).map { it.id }
+    var editingGroupId by remember(initialEditingGroup?.id) { mutableStateOf(initialEditingGroup?.id) }
+    var type by remember(initialEditingGroup?.id) {
+        mutableStateOf(initialEditingGroup?.let { NodeGroupType.fromKey(it.type) } ?: NodeGroupType.BOUNDARY)
+    }
+    var style by remember(initialEditingGroup?.id) {
+        mutableStateOf(initialEditingGroup?.let { NodeGroupStyle.fromKey(it.style) } ?: NodeGroupStyle.DASHED)
+    }
+    var label by remember(initialEditingGroup?.id) { mutableStateOf(initialEditingGroup?.label.orEmpty()) }
+    var colorHex by remember(initialEditingGroup?.id) {
+        mutableStateOf(initialEditingGroup?.colorHex ?: GROUP_COLORS.first())
+    }
+    var includeSubtree by remember { mutableStateOf(false) }
+    var bracketChildren by remember { mutableStateOf(false) }
+    var groupPendingDelete by remember { mutableStateOf<NodeGroupEntity?>(null) }
+
+    val baseMemberIds = remember(editingGroupId, selectedNodeIds, allNodes, existingGroups) {
+        val editing = editingGroupId?.let { id -> existingGroups.firstOrNull { it.id == id } }
+        when {
+            editing != null -> NodeGroupIdsCodec.decode(editing.memberNodeIdsJson)
+            selectedNodeIds.isNotEmpty() -> selectedNodeIds.toList()
+            else -> allNodes.take(1).map { it.id }
+        }
+    }
+    val singleSelectedParentChildren = remember(baseMemberIds, allNodes) {
+        if (baseMemberIds.size == 1) {
+            allNodes.filter { it.parentId == baseMemberIds.first() }.map { it.id }
+        } else emptyList()
+    }
+    val effectiveMemberIds = remember(baseMemberIds, type, includeSubtree, bracketChildren, allNodes, editingGroupId) {
+        when {
+            editingGroupId != null -> baseMemberIds
+            type == NodeGroupType.BOUNDARY && includeSubtree -> {
+                baseMemberIds.flatMap { NodeGeometry.computeSubtreeIds(it, allNodes) }.distinct()
+            }
+            type == NodeGroupType.SUMMARY && bracketChildren && singleSelectedParentChildren.isNotEmpty() -> {
+                singleSelectedParentChildren
+            }
+            else -> baseMemberIds
+        }
     }
 
     ModalBottomSheet(
@@ -106,17 +148,40 @@ fun VisualGroupSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(
+                        if (editingGroupId != null) R.string.sheet_group_edit_title
+                        else R.string.sheet_group_title
+                    ),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (editingGroupId != null) {
+                    TextButton(
+                        onClick = {
+                            editingGroupId = null
+                            label = ""
+                            type = NodeGroupType.BOUNDARY
+                            style = NodeGroupStyle.DASHED
+                            colorHex = GROUP_COLORS.first()
+                        },
+                    ) {
+                        Text(stringResource(R.string.sheet_group_new_mode))
+                    }
+                }
+            }
             Text(
-                text = stringResource(R.string.sheet_group_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.sheet_group_member_count, memberIds.size),
+                text = stringResource(R.string.sheet_group_member_count, effectiveMemberIds.size),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -127,6 +192,11 @@ fun VisualGroupSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 NodeGroupType.entries.forEach { option ->
+                    val optionLabel = when (option) {
+                        NodeGroupType.BOUNDARY -> stringResource(R.string.group_type_boundary)
+                        NodeGroupType.SUMMARY -> stringResource(R.string.group_type_summary)
+                        NodeGroupType.CALLOUT -> stringResource(R.string.group_type_callout)
+                    }
                     FilterChip(
                         selected = type == option,
                         onClick = {
@@ -137,7 +207,7 @@ fun VisualGroupSheet(
                                 NodeGroupType.CALLOUT -> NodeGroupStyle.SPEECH
                             }
                         },
-                        label = { Text(option.label) },
+                        label = { Text(optionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -152,15 +222,47 @@ fun VisualGroupSheet(
                             label = { Text(st.label) },
                         )
                     }
+                    if (editingGroupId == null && baseMemberIds.isNotEmpty()) {
+                        FilterChip(
+                            selected = includeSubtree,
+                            onClick = { includeSubtree = !includeSubtree },
+                            label = { Text(stringResource(R.string.sheet_group_include_subtree)) },
+                            modifier = Modifier.testTag("group_include_subtree_chip"),
+                        )
+                    }
                 }
+            } else if (type == NodeGroupType.SUMMARY && editingGroupId == null && singleSelectedParentChildren.isNotEmpty()) {
+                FilterChip(
+                    selected = bracketChildren,
+                    onClick = { bracketChildren = !bracketChildren },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.sheet_group_bracket_children,
+                                singleSelectedParentChildren.size,
+                            )
+                        )
+                    },
+                    modifier = Modifier.testTag("group_bracket_children_chip"),
+                )
             }
 
             OutlinedTextField(
                 value = label,
                 onValueChange = { label = it },
-                label = { Text(stringResource(R.string.sheet_group_label_hint)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("group_label_input"),
+                label = {
+                    Text(
+                        stringResource(
+                            if (type == NodeGroupType.CALLOUT) R.string.sheet_group_callout_hint
+                            else R.string.sheet_group_label_hint
+                        )
+                    )
+                },
+                singleLine = type != NodeGroupType.CALLOUT,
+                maxLines = if (type == NodeGroupType.CALLOUT) 3 else 1,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("group_label_input"),
             )
 
             Row(
@@ -169,7 +271,7 @@ fun VisualGroupSheet(
             ) {
                 GROUP_COLORS.forEach { hex ->
                     val swatch = NodePalette.parseColor(hex, Color(0xFF6366F1))
-                    val active = colorHex == hex
+                    val active = colorHex.equals(hex, ignoreCase = true)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -192,15 +294,28 @@ fun VisualGroupSheet(
 
             Button(
                 onClick = {
-                    if (memberIds.isNotEmpty()) {
-                        onCreateGroup(type, style, label.trim(), colorHex, memberIds)
+                    if (effectiveMemberIds.isNotEmpty()) {
+                        val targetId = editingGroupId
+                        if (targetId != null) {
+                            onUpdateGroup(targetId, type, style, label.trim(), colorHex, effectiveMemberIds)
+                        } else {
+                            onCreateGroup(type, style, label.trim(), colorHex, effectiveMemberIds)
+                        }
                         onDismiss()
                     }
                 },
-                enabled = memberIds.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth().testTag("group_create_button"),
+                enabled = effectiveMemberIds.isNotEmpty(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("group_create_button"),
             ) {
-                Text(stringResource(R.string.action_create))
+                Text(
+                    stringResource(
+                        if (editingGroupId != null) R.string.action_save
+                        else R.string.action_create
+                    )
+                )
             }
 
             if (existingGroups.isNotEmpty()) {
@@ -213,9 +328,16 @@ fun VisualGroupSheet(
                 existingGroups.forEach { g ->
                     val gColor = NodePalette.parseColor(g.colorHex, MaterialTheme.colorScheme.primary)
                     val count = NodeGroupIdsCodec.decode(g.memberNodeIdsJson).size
+                    val gType = NodeGroupType.fromKey(g.type)
+                    val gTypeLabel = when (gType) {
+                        NodeGroupType.BOUNDARY -> stringResource(R.string.group_type_boundary)
+                        NodeGroupType.SUMMARY -> stringResource(R.string.group_type_summary)
+                        NodeGroupType.CALLOUT -> stringResource(R.string.group_type_callout)
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        color = if (editingGroupId == g.id) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         border = BorderStroke(1.dp, gColor.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -232,19 +354,34 @@ fun VisualGroupSheet(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = g.label.ifBlank { NodeGroupType.fromKey(g.type).label },
+                                    text = g.label.ifBlank { gTypeLabel },
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${NodeGroupType.fromKey(g.type).label} • $count node(s)",
+                                    text = "$gTypeLabel • $count node(s)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            IconButton(onClick = { onDeleteGroup(g.id) }) {
+                            IconButton(
+                                onClick = {
+                                    editingGroupId = g.id
+                                    type = gType
+                                    style = NodeGroupStyle.fromKey(g.style)
+                                    label = g.label
+                                    colorHex = g.colorHex
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = stringResource(R.string.sheet_group_edit_title),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            IconButton(onClick = { groupPendingDelete = g }) {
                                 Icon(
                                     imageVector = Icons.Outlined.Delete,
                                     contentDescription = stringResource(R.string.action_delete),
@@ -257,6 +394,54 @@ fun VisualGroupSheet(
             }
         }
     }
+
+    groupPendingDelete?.let { target ->
+        DeleteGroupConfirmDialog(
+            group = target,
+            onDismiss = { groupPendingDelete = null },
+            onConfirm = {
+                val id = target.id
+                groupPendingDelete = null
+                if (editingGroupId == id) editingGroupId = null
+                onDeleteGroup(id)
+            },
+        )
+    }
+}
+
+@Composable
+fun DeleteGroupConfirmDialog(
+    group: NodeGroupEntity,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val gTypeLabel = when (NodeGroupType.fromKey(group.type)) {
+        NodeGroupType.BOUNDARY -> stringResource(R.string.group_type_boundary)
+        NodeGroupType.SUMMARY -> stringResource(R.string.group_type_summary)
+        NodeGroupType.CALLOUT -> stringResource(R.string.group_type_callout)
+    }
+    val displayLabel = group.label.ifBlank { gTypeLabel }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_delete_group_title, gTypeLabel)) },
+        text = { Text(stringResource(R.string.dialog_delete_group_body, displayLabel)) },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_delete_group_button"),
+            ) {
+                Text(stringResource(R.string.action_delete))
+            }
+        },
+    )
 }
 
 /**

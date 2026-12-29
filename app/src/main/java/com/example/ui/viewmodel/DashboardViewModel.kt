@@ -47,6 +47,8 @@ data class DashboardUiState(
     val otherMaps: List<MindMapCardSummary> = emptyList(),
     val nodeSearchResults: List<GlobalNodeSearchResult> = emptyList(),
     val totalMapCount: Int = 0,
+    val unfiledMapCount: Int = 0,
+    val folderMapCounts: Map<Long, Int> = emptyMap(),
     val isDarkMode: Boolean = true,
     val isLoading: Boolean = true,
     val isCreatingFromTemplate: Boolean = false,
@@ -129,6 +131,11 @@ class DashboardViewModel(
             }
         }
         val (pinned, others) = filtered.partition { it.map.isPinned }
+        val folderCounts = summaries
+            .mapNotNull { it.map.folderId }
+            .groupingBy { it }
+            .eachCount()
+        val unfiledCount = summaries.count { it.map.folderId == null }
         DashboardUiState(
             selectedTab = tab,
             searchQuery = query,
@@ -138,7 +145,9 @@ class DashboardViewModel(
             otherMaps = others,
             nodeSearchResults = nodeResults,
             totalMapCount = summaries.size,
-            isDarkMode = isDark,
+            unfiledMapCount = unfiledCount,
+            folderMapCounts = folderCounts,
+            isDarkMode = isDarkModeOrFallback(isDark),
             isLoading = !seedDone && summaries.isEmpty(),
             isCreatingFromTemplate = creating,
         )
@@ -160,18 +169,18 @@ class DashboardViewModel(
         _folderFilter.value = filter
     }
 
-    fun onCreateFolder(name: String, colorHex: String) {
+    fun onCreateFolder(name: String, colorHex: String, iconKey: String = "folder") {
         viewModelScope.launch {
-            val newId = repository.createFolder(name, colorHex)
+            val newId = repository.createFolder(name, colorHex, iconKey)
             if (newId != null) {
                 _folderFilter.value = FolderFilter.Folder(newId)
             }
         }
     }
 
-    fun onRenameFolder(folderId: Long, name: String, colorHex: String) {
+    fun onRenameFolder(folderId: Long, name: String, colorHex: String, iconKey: String = "folder") {
         viewModelScope.launch {
-            repository.renameFolder(folderId, name, colorHex)
+            repository.renameFolder(folderId, name, colorHex, iconKey)
         }
     }
 
@@ -219,8 +228,12 @@ class DashboardViewModel(
         }
     }
 
-    fun onCreateMap(title: String) {
-        val activeFolderId = (_folderFilter.value as? FolderFilter.Folder)?.folderId
+    fun onCreateMap(title: String, folderIdOverride: Long? = null, useOverride: Boolean = false) {
+        val activeFolderId = if (useOverride) {
+            folderIdOverride
+        } else {
+            (_folderFilter.value as? FolderFilter.Folder)?.folderId
+        }
         viewModelScope.launch {
             val newMapId = repository.createMapWithRoot(title, folderId = activeFolderId)
             _openMapEvent.tryEmit(newMapId)
@@ -250,4 +263,6 @@ class DashboardViewModel(
             repository.deleteMap(mapId)
         }
     }
+
+    private fun isDarkModeOrFallback(value: Boolean): Boolean = value
 }

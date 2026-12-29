@@ -71,6 +71,7 @@ import com.example.data.local.NodeGroupStyle
 import com.example.data.local.NodeGroupType
 import com.example.data.local.NodeLinkEntity
 import com.example.data.media.ImageAttachmentStorage
+import com.example.domain.ai.GhostNodeItem
 import com.example.domain.content.NodeGroupIdsCodec
 import com.example.domain.content.NodeMathSummary
 import com.example.domain.content.NodeProgress
@@ -142,6 +143,10 @@ fun CanvasViewport(
     onLinkClick: (NodeLinkEntity) -> Unit,
     onImageClick: (String) -> Unit,
     onInterMapLinkTap: ((Long, Long) -> Unit)? = null,
+    onGroupLabelClick: ((NodeGroupEntity) -> Unit)? = null,
+    ghostNodes: List<GhostNodeItem> = emptyList(),
+    onAcceptGhostNode: (String) -> Unit = {},
+    onDismissGhostNode: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val densityValue = LocalDensity.current.density
@@ -609,15 +614,20 @@ fun CanvasViewport(
                     }
 
                     NodeGroupType.CALLOUT -> {
-                        // Anchor connector line from callout badge to enclosed node top-right
+                        // Crisp speech-bubble pointer tail anchored from the bubble down to the node's top edge
                         val targetX = (gb.left + gb.right) / 2f
-                        val targetY = gb.top + 12.dp.toPx() * scale
-                        val bubbleBottomY = gb.top - 10.dp.toPx() * scale
-                        drawLine(
-                            color = gColor.copy(alpha = 0.85f),
-                            start = Offset(targetX, targetY),
-                            end = Offset(targetX, bubbleBottomY),
-                            strokeWidth = (2.dp.toPx() * scale).coerceIn(1.2f, 4f),
+                        val targetY = gb.top + 10.dp.toPx() * scale
+                        val bubbleBottomY = gb.top - 12.dp.toPx() * scale
+                        val tailHalfW = (7.dp.toPx() * scale).coerceIn(4f, 14f)
+                        val pointerPath = Path().apply {
+                            moveTo(targetX - tailHalfW, bubbleBottomY)
+                            lineTo(targetX, targetY)
+                            lineTo(targetX + tailHalfW, bubbleBottomY)
+                            close()
+                        }
+                        drawPath(
+                            path = pointerPath,
+                            color = gColor.copy(alpha = 0.94f),
                         )
                     }
                 }
@@ -792,6 +802,33 @@ fun CanvasViewport(
                 }
                 drawPath(path = arrowPath, color = linkColor)
             }
+
+            // 1d. Ghost Node dashed semi-transparent connectors (AI suggestions)
+            if (ghostNodes.isNotEmpty()) {
+                val ghostDash = PathEffect.dashPathEffect(floatArrayOf(10f * scale, 8f * scale), 0f)
+                val ghostStrokeW = (2.dp.toPx() * scale).coerceIn(1.2f, 4.5f)
+                for (ghost in ghostNodes) {
+                    val parent = visibleById[ghost.parentId] ?: continue
+                    val pPos = animatedWorldPosition(parent)
+                    val pScreen = toScreen(pPos.x, pPos.y)
+                    val gScreen = toScreen(ghost.posX, ghost.posY)
+                    val midX = (pScreen.x + gScreen.x) / 2f
+                    val ghostPath = Path().apply {
+                        moveTo(pScreen.x, pScreen.y)
+                        cubicTo(midX, pScreen.y, midX, gScreen.y, gScreen.x, gScreen.y)
+                    }
+                    val gColor = NodePalette.parseColor(ghost.colorHex, Color(0xFF6366F1))
+                    drawPath(
+                        path = ghostPath,
+                        color = gColor.copy(alpha = 0.58f),
+                        style = Stroke(
+                            width = ghostStrokeW,
+                            cap = StrokeCap.Round,
+                            pathEffect = ghostDash,
+                        ),
+                    )
+                }
+            }
         }
 
         // Layer 1.5: Visual Group Labels (BOUNDARY pill, SUMMARY note, CALLOUT speech bubble)
@@ -819,13 +856,23 @@ fun CanvasViewport(
             }
 
             androidx.compose.runtime.key("group_label_${gb.group.id}") {
+                val clickModifier = if (onGroupLabelClick != null && !isLayoutLocked) {
+                    Modifier.clickable { onGroupLabelClick(gb.group) }
+                } else {
+                    Modifier
+                }
                 Surface(
                     shape = if (gType == NodeGroupType.CALLOUT) RoundedCornerShape(14.dp) else CircleShape,
-                    color = gColor.copy(alpha = 0.92f),
-                    shadowElevation = 4.dp,
+                    color = gColor.copy(alpha = 0.94f),
+                    border = if (gType == NodeGroupType.CALLOUT) {
+                        BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+                    } else null,
+                    shadowElevation = if (gType == NodeGroupType.CALLOUT) 6.dp else 4.dp,
                     modifier = Modifier
                         .zIndex(4f)
-                        .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) },
+                        .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
+                        .then(clickModifier)
+                        .testTag("group_label_${gb.group.id}"),
                 ) {
                     Text(
                         text = labelText.ifBlank { gType.label },
@@ -835,7 +882,7 @@ fun CanvasViewport(
                         ),
                         color = Color.White,
                         maxLines = 2,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
             }
@@ -878,6 +925,20 @@ fun CanvasViewport(
                     onExpandBadgeClick = { onExpandNode(node.id) },
                     onImageClick = onImageClick,
                     onInterMapLinkTap = onInterMapLinkTap,
+                )
+            }
+        }
+
+        // Layer 2.5: Transient AI Ghost Nodes (accept/dismiss inline on canvas)
+        for (ghost in ghostNodes) {
+            androidx.compose.runtime.key("ghost_${ghost.id}") {
+                GhostNodeCard(
+                    ghost = ghost,
+                    viewportCenterPx = viewportCenterPx,
+                    panOffsetPx = panOffsetPx,
+                    scale = scale,
+                    onAccept = { onAcceptGhostNode(ghost.id) },
+                    onDismiss = { onDismissGhostNode(ghost.id) },
                 )
             }
         }

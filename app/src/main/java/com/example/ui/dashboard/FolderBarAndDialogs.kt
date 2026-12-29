@@ -1,7 +1,6 @@
 package com.example.ui.dashboard
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +22,6 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.AlertDialog
@@ -47,11 +45,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.FolderEntity
+import com.example.data.local.FolderIcon
 import com.example.domain.layout.NodePalette
 import com.example.ui.theme.MindFlowTheme
 
@@ -64,6 +65,9 @@ sealed interface FolderFilter {
 @Composable
 fun FolderFilterChipRow(
     folders: List<FolderEntity>,
+    totalMapCount: Int,
+    unfiledMapCount: Int,
+    folderMapCounts: Map<Long, Int>,
     selectedFilter: FolderFilter,
     onSelectFilter: (FolderFilter) -> Unit,
     onCreateFolderClick: () -> Unit,
@@ -82,13 +86,17 @@ fun FolderFilterChipRow(
         FilterChip(
             selected = selectedFilter is FolderFilter.All,
             onClick = { onSelectFilter(FolderFilter.All) },
-            label = { Text(stringResource(R.string.folder_all)) },
+            label = {
+                Text("${stringResource(R.string.folder_all)} ($totalMapCount)")
+            },
             modifier = Modifier.testTag("folder_chip_all"),
         )
         FilterChip(
             selected = selectedFilter is FolderFilter.Unfiled,
             onClick = { onSelectFilter(FolderFilter.Unfiled) },
-            label = { Text(stringResource(R.string.folder_unfiled)) },
+            label = {
+                Text("${stringResource(R.string.folder_unfiled)} ($unfiledMapCount)")
+            },
             modifier = Modifier.testTag("folder_chip_unfiled"),
         )
 
@@ -96,31 +104,33 @@ fun FolderFilterChipRow(
             val selected = (selectedFilter as? FolderFilter.Folder)?.folderId == folder.id
             var menuOpen by remember { mutableStateOf(false) }
             val folderColor = NodePalette.parseColor(folder.colorHex)
+            val folderIcon = FolderIcon.fromKey(folder.iconKey).icon
+            val count = folderMapCounts[folder.id] ?: 0
 
             Box {
                 FilterChip(
                     selected = selected,
                     onClick = { onSelectFilter(FolderFilter.Folder(folder.id)) },
                     leadingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(folderColor),
+                        Icon(
+                            imageVector = folderIcon,
+                            contentDescription = null,
+                            tint = folderColor,
+                            modifier = Modifier.size(16.dp),
                         )
                     },
                     trailingIcon = if (selected) {
                         {
                             Icon(
                                 imageVector = Icons.Outlined.MoreHoriz,
-                                contentDescription = "Folder options",
+                                contentDescription = stringResource(R.string.folder_options_cd),
                                 modifier = Modifier
                                     .size(18.dp)
                                     .clickable { menuOpen = true },
                             )
                         }
                     } else null,
-                    label = { Text(folder.name) },
+                    label = { Text("${folder.name} ($count)") },
                     modifier = Modifier.testTag("folder_chip_${folder.id}"),
                 )
                 DropdownMenu(
@@ -128,7 +138,7 @@ fun FolderFilterChipRow(
                     onDismissRequest = { menuOpen = false },
                 ) {
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_rename)) },
+                        text = { Text(stringResource(R.string.folder_edit_action)) },
                         leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                         onClick = {
                             menuOpen = false
@@ -186,12 +196,14 @@ fun FolderEditorDialog(
     dialogTitle: String,
     initialName: String,
     initialColorHex: String,
+    initialIconKey: String = FolderIcon.FOLDER.storageKey,
     confirmLabel: String,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, colorHex: String) -> Unit,
+    onConfirm: (name: String, colorHex: String, iconKey: String) -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
     var colorHex by remember { mutableStateOf(initialColorHex) }
+    var iconKey by remember { mutableStateOf(initialIconKey) }
     val colorOptions = remember { NodePalette.branchCycleHexes.take(6) }
 
     AlertDialog(
@@ -208,6 +220,12 @@ fun FolderEditorDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("folder_name_input"),
+                )
+
+                Text(
+                    text = stringResource(R.string.folder_color_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     colorOptions.forEach { hex ->
@@ -235,6 +253,44 @@ fun FolderEditorDialog(
                         }
                     }
                 }
+
+                Text(
+                    text = stringResource(R.string.folder_icon_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val accentColor = NodePalette.parseColor(colorHex)
+                    FolderIcon.entries.forEach { option ->
+                        val selected = iconKey.equals(option.storageKey, ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) accentColor.copy(alpha = 0.22f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = if (selected) BorderStroke(1.5.dp, accentColor)
+                            else BorderStroke(1.dp, MindFlowTheme.extras.subtleBorder),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { iconKey = option.storageKey }
+                                .testTag("folder_icon_${option.storageKey}"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = option.icon,
+                                    contentDescription = option.storageKey,
+                                    tint = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         },
         dismissButton = {
@@ -244,7 +300,7 @@ fun FolderEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(name.trim(), colorHex) },
+                onClick = { onConfirm(name.trim(), colorHex, iconKey) },
                 enabled = name.trim().isNotEmpty(),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -259,13 +315,22 @@ fun FolderEditorDialog(
 @Composable
 fun DeleteFolderConfirmDialog(
     folderName: String,
+    mapCount: Int = 0,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.folder_delete_title)) },
-        text = { Text(stringResource(R.string.folder_delete_message, folderName)) },
+        text = {
+            Text(
+                if (mapCount > 0) {
+                    stringResource(R.string.folder_delete_message_with_count, folderName, mapCount)
+                } else {
+                    stringResource(R.string.folder_delete_message, folderName)
+                }
+            )
+        },
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.action_cancel))
@@ -288,6 +353,7 @@ fun MoveToFolderDialog(
     mapTitle: String,
     currentFolderId: Long?,
     folders: List<FolderEntity>,
+    folderMapCounts: Map<Long, Int> = emptyMap(),
     onDismiss: () -> Unit,
     onSelectFolder: (Long?) -> Unit,
 ) {
@@ -311,18 +377,20 @@ fun MoveToFolderDialog(
 
                 FolderPickRow(
                     label = stringResource(R.string.folder_unfiled),
+                    count = null,
+                    icon = Icons.Outlined.FolderOff,
                     iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                     selected = currentFolderId == null,
-                    isUnfiled = true,
                     onClick = { onSelectFolder(null) },
                 )
 
                 folders.forEach { folder ->
                     FolderPickRow(
                         label = folder.name,
+                        count = folderMapCounts[folder.id] ?: 0,
+                        icon = FolderIcon.fromKey(folder.iconKey).icon,
                         iconTint = NodePalette.parseColor(folder.colorHex),
                         selected = currentFolderId == folder.id,
-                        isUnfiled = false,
                         onClick = { onSelectFolder(folder.id) },
                     )
                 }
@@ -339,9 +407,10 @@ fun MoveToFolderDialog(
 @Composable
 private fun FolderPickRow(
     label: String,
-    iconTint: androidx.compose.ui.graphics.Color,
+    count: Int?,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
     selected: Boolean,
-    isUnfiled: Boolean,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -361,7 +430,7 @@ private fun FolderPickRow(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Icon(
-                imageVector = if (isUnfiled) Icons.Outlined.FolderOff else Icons.Outlined.Folder,
+                imageVector = icon,
                 contentDescription = null,
                 tint = iconTint,
                 modifier = Modifier.size(20.dp),
@@ -373,6 +442,14 @@ private fun FolderPickRow(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
+            if (count != null) {
+                Text(
+                    text = "$count",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+            }
             if (selected) {
                 Icon(
                     imageVector = Icons.Outlined.Check,

@@ -154,6 +154,7 @@ class MindFlowBackupManager(
                             put("name", f.name)
                             put("colorHex", f.colorHex)
                             put("createdAt", f.createdAt)
+                            put("iconKey", f.iconKey)
                         })
                     }
                 })
@@ -203,6 +204,11 @@ class MindFlowBackupManager(
                             n.voiceNotePath?.let { voiceArchiveByPath[it] }?.let { put("voiceArchiveName", it) }
                             if (n.voiceNoteDurationMs > 0L) put("voiceNoteDurationMs", n.voiceNoteDurationMs)
                             if (n.reminderAtMs != null && n.reminderAtMs > 0L) put("reminderAtMs", n.reminderAtMs)
+                            put("priority", n.priority)
+                            if (n.manualProgress != null) put("manualProgress", n.manualProgress)
+                            if (n.dueDateMs != null && n.dueDateMs > 0L) put("dueDateMs", n.dueDateMs)
+                            put("isTaskDone", n.isTaskDone)
+                            put("showSubtaskRollup", n.showSubtaskRollup)
                         })
                     }
                 })
@@ -405,6 +411,7 @@ class MindFlowBackupManager(
                         name = f.optString("name", "Folder"),
                         colorHex = f.optString("colorHex", "#5B7CFA"),
                         createdAt = f.optLong("createdAt", System.currentTimeMillis()),
+                        iconKey = f.optString("iconKey", "folder").ifBlank { "folder" },
                     )
                 )
                 folderIdMap[oldId] = newId
@@ -491,6 +498,15 @@ class MindFlowBackupManager(
                             voiceNotePath = restoredVoicePath,
                             voiceNoteDurationMs = if (restoredVoicePath != null) voiceDuration else 0L,
                             reminderAtMs = reminderAt,
+                            priority = n.optString("priority", "NONE").ifBlank { "NONE" },
+                            manualProgress = if (n.has("manualProgress") && !n.isNull("manualProgress")) {
+                                n.optInt("manualProgress").coerceIn(0, 100)
+                            } else null,
+                            dueDateMs = if (n.has("dueDateMs") && !n.isNull("dueDateMs")) {
+                                n.optLong("dueDateMs").takeIf { it > 0L }
+                            } else null,
+                            isTaskDone = n.optBoolean("isTaskDone", false),
+                            showSubtaskRollup = n.optBoolean("showSubtaskRollup", true),
                         ),
                     )
                 )
@@ -638,7 +654,7 @@ class MindFlowBackupManager(
 
     companion object {
         private const val BACKUP_FORMAT_TAG = "mindflow_backup"
-        private const val BACKUP_FORMAT_VERSION = 2
+        private const val BACKUP_FORMAT_VERSION = 3
         private const val MANIFEST_ENTRY_NAME = "backup_manifest.json"
         private const val MAX_SINGLE_ENTRY_BYTES = 16L * 1024L * 1024L // 16 MB per entry
         private const val MAX_TOTAL_BACKUP_BYTES = 128L * 1024L * 1024L // 128 MB archive cap

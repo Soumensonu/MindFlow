@@ -6,4 +6,7 @@
     <cache-path
         name="mindflow_updates"
         path="mindflow_updates/" />
+    <cache-path
+        name="mindflow_camera"
+        path="mindflow_camera/" />
 </paths>

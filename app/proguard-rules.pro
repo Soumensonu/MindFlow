@@ -22,6 +22,8 @@
 -keep class com.example.domain.layout.MapLayoutType { *; }
 -keep class com.example.data.local.NodeShape { *; }
 -keep class com.example.data.local.LinkLineStyle { *; }
+-keep class com.example.data.local.FolderIcon { *; }
+-keep class com.example.data.local.NodePriority { *; }
 
 # Keep org.json classes referenced directly by offline JSON import/export & backup
 -keep class org.json.** { *; }
@@ -51,6 +53,8 @@
 # Keep Network DTOs, Security configs & Content codecs across R8 optimization
 -keepclassmembers class com.example.data.network.** { *; }
 -keepclassmembers class com.example.data.security.** { *; }
+-keep class com.example.data.security.AiChatHistoryStorage { *; }
+-keepclassmembers class com.example.data.media.PreparedMultimodalMedia { *; }
 -keepclassmembers class com.example.domain.content.** { *; }
 -keepclassmembers class com.example.domain.undo.** { *; }
 

@@ -17,6 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,6 +65,8 @@ fun AiGenerateMapDialog(
     geminiClient: GeminiApiClient,
     onMapGenerated: (ParsedMindMapDocument) -> Unit,
     onOpenOfflineImportHub: (() -> Unit)? = null,
+    onOpenFromImage: (() -> Unit)? = null,
+    onOpenFromPdf: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -126,6 +130,45 @@ fun AiGenerateMapDialog(
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.padding(10.dp),
                         )
+                    }
+                }
+                if (onOpenFromImage != null || onOpenFromPdf != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onOpenFromImage != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenFromImage()
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ai_generate_from_image_button"),
+                            ) {
+                                Icon(Icons.Outlined.Image, null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.mm_entry_from_image), maxLines = 1)
+                            }
+                        }
+                        if (onOpenFromPdf != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenFromPdf()
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ai_generate_from_pdf_button"),
+                            ) {
+                                Icon(Icons.Outlined.PictureAsPdf, null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.mm_entry_from_pdf), maxLines = 1)
+                            }
+                        }
                     }
                 }
                 if (onOpenOfflineImportHub != null) {
