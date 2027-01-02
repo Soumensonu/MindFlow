@@ -471,4 +471,33 @@
     <string name="link_arrow_none">कोई तीर नहीं</string>
     <string name="dialog_delete_link_title">संबंध तीर हटाएं?</string>
     <string name="dialog_delete_link_body">यह क्रॉस-ब्रांच तीर और इसका लेबल मैप से हटा दिया जाएगा।</string>
+
+    <!-- Settings Hub & Sub-Pages -->
+    <string name="settings_hub_account_title">अकाउंट और क्लाउड सिंक</string>
+    <string name="settings_hub_appearance_title">रूप और कैनवास</string>
+    <string name="settings_hub_language_title">भाषा</string>
+    <string name="settings_hub_ai_title">बिल्ट-इन Gemini AI</string>
+    <string name="settings_hub_data_title">डेटा और सुरक्षा</string>
+    <string name="settings_hub_about_title">जानकारी और अपडेट</string>
+    <string name="settings_hub_not_signed_in">साइन इन नहीं है • जोड़ने के लिए टैप करें</string>
+    <string name="settings_hub_auto_sync_on">ऑटो-सिंक चालू</string>
+    <string name="settings_hub_auto_sync_off">ऑटो-सिंक बंद</string>
+    <string name="settings_hub_sync_pill_synced">सिंक किया गया</string>
+    <string name="settings_hub_sync_pill_syncing">सिंक हो रहा है…</string>
+    <string name="settings_hub_sync_pill_setup">सेटअप</string>
+    <string name="settings_hub_sync_pill_offline">ऑफ़लाइन</string>
+    <string name="settings_hub_sync_pill_connect">साइन इन</string>
+    <string name="settings_hub_sync_pill_ready">तैयार</string>
+    <string name="settings_hub_ai_key_saved">कुंजी सहेजी गई</string>
+    <string name="settings_hub_ai_no_key">कुंजी सहेजी नहीं है</string>
+    <string name="settings_hub_pin_on">PIN चालू</string>
+    <string name="settings_hub_pin_off">PIN बंद</string>
+    <string name="settings_hub_photos_size">%1$s फ़ोटो</string>
+    <string name="settings_hub_about_subtitle">v%1$s • ऑफ़लाइन-कोर</string>
+    <string name="settings_hub_back_cd">सेटिंग्स पर वापस जाएं</string>
+    <string name="settings_hub_mini_header_tap_hint">अकाउंट और Drive सिंक प्रबंधित करने के लिए टैप करें</string>
+    <string name="settings_account_profile_section">Google अकाउंट</string>
+    <string name="settings_account_sync_section">मल्टी-डिवाइस क्लाउड सिंक</string>
+    <string name="settings_account_oauth_section">OAuth सेटअप और डायग्नोस्टिक्स</string>
+    <string name="settings_account_oauth_subtitle">Web Client ID, SHA-1 फ़िंगरप्रिंट और वैकल्पिक टोकन</string>
 </resources>

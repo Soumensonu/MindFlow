@@ -471,4 +471,33 @@
     <string name="link_arrow_none">তীর নেই</string>
     <string name="dialog_delete_link_title">সংযোগ তীর মুছে ফেলবেন?</string>
     <string name="dialog_delete_link_body">এই শাখা-সংযোগ তীর এবং এর লেবেল ম্যাপ থেকে মুছে ফেলা হবে।</string>
+
+    <!-- Settings Hub & Sub-Pages -->
+    <string name="settings_hub_account_title">অ্যাকাউন্ট ও ক্লাউড সিঙ্ক</string>
+    <string name="settings_hub_appearance_title">অ্যাপিয়ারেন্স ও ক্যানভাস</string>
+    <string name="settings_hub_language_title">ভাষা</string>
+    <string name="settings_hub_ai_title">বিল্ট-ইন Gemini AI</string>
+    <string name="settings_hub_data_title">ডেটা ও নিরাপত্তা</string>
+    <string name="settings_hub_about_title">সম্পর্কে ও আপডেট</string>
+    <string name="settings_hub_not_signed_in">সাইন ইন নেই • সংযুক্ত করতে ট্যাপ করুন</string>
+    <string name="settings_hub_auto_sync_on">অটো-সিঙ্ক চালু</string>
+    <string name="settings_hub_auto_sync_off">অটো-সিঙ্ক বন্ধ</string>
+    <string name="settings_hub_sync_pill_synced">সিঙ্কড</string>
+    <string name="settings_hub_sync_pill_syncing">সিঙ্ক হচ্ছে…</string>
+    <string name="settings_hub_sync_pill_setup">সেটআপ</string>
+    <string name="settings_hub_sync_pill_offline">অফলাইন</string>
+    <string name="settings_hub_sync_pill_connect">সাইন ইন</string>
+    <string name="settings_hub_sync_pill_ready">প্রস্তুত</string>
+    <string name="settings_hub_ai_key_saved">কী সংরক্ষিত</string>
+    <string name="settings_hub_ai_no_key">কী সংরক্ষিত নেই</string>
+    <string name="settings_hub_pin_on">PIN চালু</string>
+    <string name="settings_hub_pin_off">PIN বন্ধ</string>
+    <string name="settings_hub_photos_size">%1$s ছবি</string>
+    <string name="settings_hub_about_subtitle">v%1$s • অফলাইন-কোর</string>
+    <string name="settings_hub_back_cd">সেটিংসে ফিরে যান</string>
+    <string name="settings_hub_mini_header_tap_hint">অ্যাকাউন্ট ও Drive সিঙ্ক পরিচালনা করতে ট্যাপ করুন</string>
+    <string name="settings_account_profile_section">Google অ্যাকাউন্ট</string>
+    <string name="settings_account_sync_section">মাল্টি-ডিভাইস ক্লাউড সিঙ্ক</string>
+    <string name="settings_account_oauth_section">OAuth সেটআপ ও ডায়াগনস্টিকস</string>
+    <string name="settings_account_oauth_subtitle">Web Client ID, SHA-1 ফিঙ্গারপ্রিন্ট ও ঐচ্ছিক টোকেন</string>
 </resources>

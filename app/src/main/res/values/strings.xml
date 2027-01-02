@@ -617,4 +617,33 @@
     <string name="link_arrow_none">No arrow</string>
     <string name="dialog_delete_link_title">Delete Relation Arrow?</string>
     <string name="dialog_delete_link_body">This cross-branch arrow and its label will be removed from the map.</string>
+
+    <!-- Settings Hub & Sub-Pages -->
+    <string name="settings_hub_account_title">Account &amp; Cloud Sync</string>
+    <string name="settings_hub_appearance_title">Appearance &amp; Canvas</string>
+    <string name="settings_hub_language_title">Language</string>
+    <string name="settings_hub_ai_title">Built-In Gemini AI</string>
+    <string name="settings_hub_data_title">Data &amp; Security</string>
+    <string name="settings_hub_about_title">About &amp; Updates</string>
+    <string name="settings_hub_not_signed_in">Not signed in • Tap to connect</string>
+    <string name="settings_hub_auto_sync_on">Auto-Sync ON</string>
+    <string name="settings_hub_auto_sync_off">Auto-Sync OFF</string>
+    <string name="settings_hub_sync_pill_synced">Synced</string>
+    <string name="settings_hub_sync_pill_syncing">Syncing…</string>
+    <string name="settings_hub_sync_pill_setup">Setup</string>
+    <string name="settings_hub_sync_pill_offline">Offline</string>
+    <string name="settings_hub_sync_pill_connect">Sign in</string>
+    <string name="settings_hub_sync_pill_ready">Ready</string>
+    <string name="settings_hub_ai_key_saved">Key saved</string>
+    <string name="settings_hub_ai_no_key">No key saved</string>
+    <string name="settings_hub_pin_on">PIN ON</string>
+    <string name="settings_hub_pin_off">PIN OFF</string>
+    <string name="settings_hub_photos_size">%1$s photos</string>
+    <string name="settings_hub_about_subtitle">v%1$s • Offline-Core</string>
+    <string name="settings_hub_back_cd">Back to Settings</string>
+    <string name="settings_hub_mini_header_tap_hint">Tap to manage account &amp; Drive sync</string>
+    <string name="settings_account_profile_section">Google Account</string>
+    <string name="settings_account_sync_section">Multi-Device Cloud Sync</string>
+    <string name="settings_account_oauth_section">OAuth Setup &amp; Diagnostics</string>
+    <string name="settings_account_oauth_subtitle">Web Client ID, SHA-1 fingerprint &amp; optional token</string>
 </resources>
