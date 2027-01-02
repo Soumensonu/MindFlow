@@ -18,6 +18,7 @@ import android.text.TextPaint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.FileProvider
+import com.example.data.local.LinkArrowMode
 import com.example.data.local.LinkLineStyle
 import com.example.data.local.MindMapEntity
 import com.example.data.local.NodeEntity
@@ -27,9 +28,11 @@ import com.example.domain.content.LatexMathHelper
 import com.example.domain.content.NodeProgress
 import com.example.domain.content.NodeTagsCodec
 import com.example.domain.layout.BezierAnchorHelper
+import com.example.domain.layout.CrossLinkGeometry
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodeGeometry
 import com.example.domain.layout.NodePalette
+import com.example.domain.layout.NodeShapeGeometry
 import com.example.domain.layout.WorldPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -272,17 +275,30 @@ object MindMapExportRenderer {
             }
             canvas.drawPath(lPath, linkPaint)
 
-            val angle = atan2(endY - cy, endX - cx)
+            val arrowMode = LinkArrowMode.fromKey(link.arrowMode)
             val arrowLen = 10f * pxPerDp
             val spread = 0.48f
-            val aPath = Path().apply {
-                moveTo(endX, endY)
-                lineTo(endX - arrowLen * cos(angle - spread), endY - arrowLen * sin(angle - spread))
-                lineTo(endX - arrowLen * cos(angle + spread), endY - arrowLen * sin(angle + spread))
-                close()
-            }
             arrowPaint.color = linkColor
-            canvas.drawPath(aPath, arrowPaint)
+            if (arrowMode == LinkArrowMode.ONE_WAY || arrowMode == LinkArrowMode.TWO_WAY) {
+                val endArrow = CrossLinkGeometry.arrowhead(Offset(cx, cy), Offset(endX, endY), arrowLen, spread)
+                val aPath = Path().apply {
+                    moveTo(endArrow.tip.x, endArrow.tip.y)
+                    lineTo(endArrow.wing1.x, endArrow.wing1.y)
+                    lineTo(endArrow.wing2.x, endArrow.wing2.y)
+                    close()
+                }
+                canvas.drawPath(aPath, arrowPaint)
+            }
+            if (arrowMode == LinkArrowMode.TWO_WAY) {
+                val startArrow = CrossLinkGeometry.arrowhead(Offset(cx, cy), Offset(startX, startY), arrowLen, spread)
+                val saPath = Path().apply {
+                    moveTo(startArrow.tip.x, startArrow.tip.y)
+                    lineTo(startArrow.wing1.x, startArrow.wing1.y)
+                    lineTo(startArrow.wing2.x, startArrow.wing2.y)
+                    close()
+                }
+                canvas.drawPath(saPath, arrowPaint)
+            }
 
             if (link.label.isNotBlank()) {
                 pillTextPaint.color = linkColor
@@ -356,28 +372,67 @@ object MindMapExportRenderer {
             val top = center.y - h / 2f
             val rect = RectF(left, top, left + w, top + h)
 
-            val cornerR = when (NodeShape.fromKey(node.shape)) {
-                NodeShape.PILL -> h / 2f
-                NodeShape.RECTANGLE -> 6f * pxPerDp
-                NodeShape.ROUNDED -> 14f * pxPerDp
+            val shapeEnum = NodeShape.fromKey(node.shape)
+            val fillInt = NodePalette.parseColor(node.colorHex).toArgb()
+            val textInt = if (shapeEnum == NodeShape.UNDERLINE_LEAF) {
+                if (lightBackground) Color.parseColor("#0F172A") else Color.parseColor("#EDF0F7")
+            } else {
+                NodePalette.parseColor(node.textColorHex, androidx.compose.ui.graphics.Color.White).toArgb()
             }
 
-            val fillInt = NodePalette.parseColor(node.colorHex).toArgb()
-            val textInt = NodePalette.parseColor(node.textColorHex, androidx.compose.ui.graphics.Color.White).toArgb()
+            when (shapeEnum) {
+                NodeShape.UNDERLINE_LEAF -> {
+                    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = fillInt
+                        style = Paint.Style.STROKE
+                        strokeWidth = 3f * pxPerDp
+                        strokeCap = Paint.Cap.ROUND
+                    }
+                    canvas.drawLine(left + 4f * pxPerDp, top + h - 3f * pxPerDp, left + w - 4f * pxPerDp, top + h - 3f * pxPerDp, linePaint)
+                }
+                NodeShape.CIRCLE -> {
+                    val radius = maxOf(w, h) / 2f
+                    cardFillPaint.color = fillInt
+                    canvas.drawCircle(center.x, center.y, radius, cardFillPaint)
+                    cardBorderPaint.color = Color.argb(if (lightBackground) 40 else 65, 255, 255, 255)
+                    cardBorderPaint.strokeWidth = 1f * pxPerDp
+                    canvas.drawCircle(center.x, center.y, radius, cardBorderPaint)
+                }
+                NodeShape.HEXAGON -> {
+                    val pts = NodeShapeGeometry.hexagonPoints(left, top, w, h)
+                    val hexPath = Path().apply {
+                        pts.forEachIndexed { idx, p -> if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
+                        close()
+                    }
+                    cardFillPaint.color = fillInt
+                    canvas.drawPath(hexPath, cardFillPaint)
+                    cardBorderPaint.color = Color.argb(if (lightBackground) 40 else 65, 255, 255, 255)
+                    cardBorderPaint.strokeWidth = 1f * pxPerDp
+                    canvas.drawPath(hexPath, cardBorderPaint)
+                }
+                NodeShape.PILL,
+                NodeShape.RECTANGLE,
+                NodeShape.ROUNDED -> {
+                    val cornerR = when (shapeEnum) {
+                        NodeShape.PILL -> h / 2f
+                        NodeShape.RECTANGLE -> 6f * pxPerDp
+                        else -> 14f * pxPerDp
+                    }
+                    cardFillPaint.color = fillInt
+                    canvas.drawRoundRect(rect, cornerR, cornerR, cardFillPaint)
 
-            cardFillPaint.color = fillInt
-            canvas.drawRoundRect(rect, cornerR, cornerR, cardFillPaint)
-
-            if (node.isFloating) {
-                cardBorderPaint.color = Color.argb(190, Color.red(textInt), Color.green(textInt), Color.blue(textInt))
-                cardBorderPaint.strokeWidth = 1.6f * pxPerDp
-                cardBorderPaint.pathEffect = DashPathEffect(floatArrayOf(6f * pxPerDp, 5f * pxPerDp), 0f)
-                canvas.drawRoundRect(rect, cornerR, cornerR, cardBorderPaint)
-                cardBorderPaint.pathEffect = null
-            } else {
-                cardBorderPaint.color = Color.argb(if (lightBackground) 40 else 65, 255, 255, 255)
-                cardBorderPaint.strokeWidth = 1f * pxPerDp
-                canvas.drawRoundRect(rect, cornerR, cornerR, cardBorderPaint)
+                    if (node.isFloating) {
+                        cardBorderPaint.color = Color.argb(190, Color.red(textInt), Color.green(textInt), Color.blue(textInt))
+                        cardBorderPaint.strokeWidth = 1.6f * pxPerDp
+                        cardBorderPaint.pathEffect = DashPathEffect(floatArrayOf(6f * pxPerDp, 5f * pxPerDp), 0f)
+                        canvas.drawRoundRect(rect, cornerR, cornerR, cardBorderPaint)
+                        cardBorderPaint.pathEffect = null
+                    } else {
+                        cardBorderPaint.color = Color.argb(if (lightBackground) 40 else 65, 255, 255, 255)
+                        cardBorderPaint.strokeWidth = 1f * pxPerDp
+                        canvas.drawRoundRect(rect, cornerR, cornerR, cardBorderPaint)
+                    }
+                }
             }
 
             var contentTop = top + 9f * pxPerDp

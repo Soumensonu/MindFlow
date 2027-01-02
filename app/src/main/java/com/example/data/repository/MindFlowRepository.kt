@@ -1,7 +1,9 @@
 package com.example.data.repository
 
 import androidx.room.withTransaction
+import com.example.data.local.ConnectorStyle
 import com.example.data.local.FolderEntity
+import com.example.data.local.LinkArrowMode
 import com.example.data.local.LinkLineStyle
 import com.example.data.local.MindFlowDatabase
 import com.example.data.local.MindMapEntity
@@ -222,6 +224,10 @@ class MindFlowRepository(
 
     suspend fun updateAnimatedConnectors(mapId: Long, enabled: Boolean) {
         mapDao.updateAnimatedConnectors(mapId, enabled, System.currentTimeMillis())
+    }
+
+    suspend fun updateConnectorStyle(mapId: Long, style: ConnectorStyle) {
+        mapDao.updateConnectorStyle(mapId, style.storageKey, System.currentTimeMillis())
     }
 
     suspend fun updateNodeMath(mapId: Long, nodeId: Long, numericValue: Double?, numericUnit: String) {
@@ -872,6 +878,7 @@ class MindFlowRepository(
         label: String = "",
         lineStyle: LinkLineStyle = LinkLineStyle.DASHED,
         colorHex: String = "#38BDF8",
+        arrowMode: LinkArrowMode = LinkArrowMode.ONE_WAY,
     ): Long? {
         if (fromNodeId == toNodeId) return null
         return database.withTransaction {
@@ -889,6 +896,7 @@ class MindFlowRepository(
                     label = label.trim(),
                     lineStyle = lineStyle.storageKey,
                     colorHex = colorHex,
+                    arrowMode = arrowMode.storageKey,
                 )
             )
             touchMapAndNotify(mapId)
@@ -1092,7 +1100,9 @@ class MindFlowRepository(
             if (snapshot.groups.isNotEmpty()) {
                 groupDao.insertGroups(snapshot.groups.map { it.copy(mapId = mapId) })
             }
-            mapDao.updateLayoutType(map.id, snapshot.layoutType, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            mapDao.updateLayoutType(map.id, snapshot.layoutType, now)
+            mapDao.updateConnectorStyle(map.id, snapshot.connectorStyle, now)
         }
     }
 

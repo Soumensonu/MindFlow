@@ -64,18 +64,23 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.data.local.ConnectorStyle
+import com.example.data.local.LinkArrowMode
 import com.example.data.local.LinkLineStyle
 import com.example.data.local.NodeEntity
 import com.example.data.local.NodeGroupEntity
 import com.example.data.local.NodeGroupStyle
 import com.example.data.local.NodeGroupType
 import com.example.data.local.NodeLinkEntity
+import com.example.data.local.NodeShape
 import com.example.data.media.ImageAttachmentStorage
 import com.example.domain.ai.GhostNodeItem
 import com.example.domain.content.NodeGroupIdsCodec
 import com.example.domain.content.NodeMathSummary
 import com.example.domain.content.NodeProgress
 import com.example.domain.layout.BezierAnchorHelper
+import com.example.domain.layout.ConnectorPathBuilder
+import com.example.domain.layout.CrossLinkGeometry
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodeGeometry
 import com.example.domain.layout.NodePalette
@@ -101,6 +106,7 @@ import kotlin.math.sin
 @Composable
 fun CanvasViewport(
     layoutType: MapLayoutType,
+    connectorStyle: ConnectorStyle = ConnectorStyle.CURVED,
     visibleNodes: List<NodeEntity>,
     links: List<NodeLinkEntity>,
     groups: List<NodeGroupEntity> = emptyList(),
@@ -155,9 +161,16 @@ fun CanvasViewport(
     val latestOnPanZoom by rememberUpdatedState(onPanZoom)
     val latestOnTapEmpty by rememberUpdatedState(onTapEmptyCanvas)
     val latestOnDoubleTapEmpty by rememberUpdatedState(onDoubleTapEmptyCanvas)
+    val latestOnLinkClick by rememberUpdatedState(onLinkClick)
+    val latestIsLayoutLocked by rememberUpdatedState(isLayoutLocked)
+    val latestIsLinkMode by rememberUpdatedState(linkSourceNodeId != null)
+    val latestIsPresentationMode by rememberUpdatedState(presentationFocusIds != null)
 
-    // Smooth animated dash offset for Cross-Link curves (paused during Lock Layout)
-    val dashPhase = if (animatedConnectors && !isLayoutLocked && links.isNotEmpty()) {
+    // Smooth animated dash offset for Cross-Link curves and dashed/dotted connectors (paused during Lock Layout)
+    val dashPhase = if (
+        animatedConnectors && !isLayoutLocked &&
+        (links.isNotEmpty() || connectorStyle == ConnectorStyle.DASHED || connectorStyle == ConnectorStyle.DOTTED)
+    ) {
         val infiniteTransition = rememberInfiniteTransition(label = "connector_flow")
         val phase by infiniteTransition.animateFloat(
             initialValue = 0f,
@@ -307,53 +320,24 @@ fun CanvasViewport(
 
             val pFromCenter = toScreen(fromPos.x, fromPos.y)
             val pTargetCenter = toScreen(toPos.x, toPos.y)
-            val dx = pTargetCenter.x - pFromCenter.x
-            val dy = pTargetCenter.y - pFromCenter.y
-            val dist = hypot(dx, dy).coerceAtLeast(1f)
-
-            val nx = -dy / dist
-            val ny = dx / dist
-            val archMagnitude = (dist * 0.22f).coerceIn(32f * scale, 120f * scale)
-            val control = Offset(
-                x = (pFromCenter.x + pTargetCenter.x) / 2f + nx * archMagnitude,
-                y = (pFromCenter.y + pTargetCenter.y) / 2f + ny * archMagnitude,
+            val curve = CrossLinkGeometry.computeCurve(
+                fromCenter = pFromCenter,
+                fromWidth = fromSize.widthDp * densityValue * scale,
+                fromHeight = fromSize.heightDp * densityValue * scale,
+                fromShape = NodeShape.fromKey(from.shape),
+                toCenter = pTargetCenter,
+                toWidth = toSize.widthDp * densityValue * scale,
+                toHeight = toSize.heightDp * densityValue * scale,
+                toShape = NodeShape.fromKey(to.shape),
+                scale = scale,
             )
+            val pStart = curve.start
+            val control = curve.control
+            val end = curve.end
+            val nx = curve.normal.x
+            val ny = curve.normal.y
 
-            // Clip start to outer edge of source node
-            val fRx = (fromSize.widthDp * densityValue * scale) / 2f + 4f * scale
-            val fRy = (fromSize.heightDp * densityValue * scale) / 2f + 4f * scale
-            val sx = control.x - pFromCenter.x
-            val sy = control.y - pFromCenter.y
-            val sLen = hypot(sx, sy).coerceAtLeast(1f)
-            val sux = sx / sLen
-            val suy = sy / sLen
-            val sHit = 1f / hypot(sux / fRx, suy / fRy).coerceAtLeast(0.001f)
-            val pStart = Offset(
-                x = pFromCenter.x + sux * sHit,
-                y = pFromCenter.y + suy * sHit,
-            )
-
-            // Clip end to outer edge of target node
-            val rx = (toSize.widthDp * densityValue * scale) / 2f + 6f * scale
-            val ry = (toSize.heightDp * densityValue * scale) / 2f + 6f * scale
-            val tx = pTargetCenter.x - control.x
-            val ty = pTargetCenter.y - control.y
-            val tLen = hypot(tx, ty).coerceAtLeast(1f)
-            val ux = tx / tLen
-            val uy = ty / tLen
-            val hitFactor = 1f / hypot(ux / rx, uy / ry).coerceAtLeast(0.001f)
-            val end = Offset(
-                x = pTargetCenter.x - ux * hitFactor,
-                y = pTargetCenter.y - uy * hitFactor,
-            )
-
-            fun quadPt(t: Float): Offset {
-                val u = 1f - t
-                return Offset(
-                    x = u * u * pStart.x + 2f * u * t * control.x + t * t * end.x,
-                    y = u * u * pStart.y + 2f * u * t * control.y + t * t * end.y,
-                )
-            }
+            fun quadPt(t: Float): Offset = CrossLinkGeometry.evalQuadratic(pStart, control, end, t)
 
             // Pick a clean non-overlapping label anchor offset away from node boxes
             val pillHalfW = if (link.label.isNotBlank()) {
@@ -469,6 +453,9 @@ fun CanvasViewport(
 
     val childrenByParent = remember(visibleNodes) { visibleNodes.groupBy { it.parentId } }
 
+    val latestLinkRenders by rememberUpdatedState(linkRenders)
+    val linkHitThresholdPx = 18.dp.value * densityValue
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -477,7 +464,23 @@ fun CanvasViewport(
             .onSizeChanged(onViewportSizeChanged)
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onTap = { latestOnTapEmpty() },
+                    onTap = { tapOffset ->
+                        if (!latestIsLayoutLocked && !latestIsLinkMode && !latestIsPresentationMode) {
+                            val hit = latestLinkRenders.firstOrNull { item ->
+                                CrossLinkGeometry.distanceToQuadratic(
+                                    tap = tapOffset,
+                                    start = item.start,
+                                    control = item.control,
+                                    end = item.end,
+                                ) <= linkHitThresholdPx
+                            }
+                            if (hit != null) {
+                                latestOnLinkClick(hit.link)
+                                return@detectTapGestures
+                            }
+                        }
+                        latestOnTapEmpty()
+                    },
                     onDoubleTap = { latestOnDoubleTapEmpty() },
                 )
             }
@@ -716,37 +719,115 @@ fun CanvasViewport(
                     val segB = maxOf(spec.start.y, spec.end.y, spec.cp1.y, spec.cp2.y)
                     if (!rectIntersectsViewport(segL, segT, segR, segB)) continue
 
-                    val path = if (handDrawnStyle) {
-                        buildSketchyBranchPath(spec.start, spec.cp1, spec.cp2, spec.end, child.id, wobblePx = 4.2f * scale)
-                    } else {
-                        Path().apply {
-                            moveTo(spec.start.x, spec.start.y)
-                            if (spec.isStraightSpine) {
-                                lineTo(spec.end.x, spec.end.y)
-                            } else {
-                                cubicTo(spec.cp1.x, spec.cp1.y, spec.cp2.x, spec.cp2.y, spec.end.x, spec.end.y)
-                            }
-                        }
-                    }
-
                     val branchColor = NodePalette.parseColor(child.colorHex, Color(0xFF7C9BFF))
                     val strokeW = if (spec.isStraightSpine) spineWidth else branchWidth
                     val isDimmedBranch = presentationFocusIds != null &&
                         (child.id !in presentationFocusIds || parent.id !in presentationFocusIds)
                     val branchAlpha = if (isDimmedBranch) 0.16f else if (extras.isDark) 0.92f else 0.88f
 
-                    if (extras.isDark && !isDimmedBranch) {
+                    if (connectorStyle == ConnectorStyle.TAPERED && !spec.isStraightSpine && !handDrawnStyle) {
+                        val poly = ConnectorPathBuilder.taperedPolygonPoints(
+                            start = spec.start,
+                            cp1 = spec.cp1,
+                            cp2 = spec.cp2,
+                            end = spec.end,
+                            startHalfWidth = (5.5f * densityValue * scale * 0.65f).coerceIn(2.6f, 11f),
+                            endHalfWidth = (1.3f * densityValue * scale * 0.65f).coerceIn(0.8f, 3.5f),
+                            segments = 18,
+                        )
+                        val taperPath = Path().apply {
+                            poly.forEachIndexed { idx, p ->
+                                if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                            }
+                            close()
+                        }
+                        if (extras.isDark && !isDimmedBranch) {
+                            drawPath(
+                                path = taperPath,
+                                color = branchColor.copy(alpha = 0.14f),
+                                style = Stroke(width = 4.dp.toPx() * scale, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                        }
+                        drawPath(
+                            path = taperPath,
+                            color = branchColor.copy(alpha = branchAlpha),
+                        )
+                    } else {
+                        val path = when {
+                            handDrawnStyle -> buildSketchyBranchPath(
+                                spec.start,
+                                spec.cp1,
+                                spec.cp2,
+                                spec.end,
+                                child.id,
+                                wobblePx = 4.2f * scale,
+                            )
+                            connectorStyle == ConnectorStyle.ORTHOGONAL && !spec.isStraightSpine -> {
+                                val preferVertical = ConnectorPathBuilder.isPreferVertical(layoutType, spec.start, spec.end)
+                                val pts = ConnectorPathBuilder.orthogonalPoints(spec.start, spec.end, preferVertical)
+                                Path().apply {
+                                    if (pts.size == 4) {
+                                        val p0 = pts[0]
+                                        val p1 = pts[1]
+                                        val p2 = pts[2]
+                                        val p3 = pts[3]
+                                        val r = minOf(
+                                            10.dp.toPx() * scale,
+                                            hypot(p1.x - p0.x, p1.y - p0.y) * 0.45f,
+                                            hypot(p2.x - p1.x, p2.y - p1.y) * 0.45f,
+                                            hypot(p3.x - p2.x, p3.y - p2.y) * 0.45f,
+                                        ).coerceAtLeast(1f)
+                                        val pre1 = ConnectorPathBuilder.moveToward(p1, p0, r)
+                                        val post1 = ConnectorPathBuilder.moveToward(p1, p2, r)
+                                        val pre2 = ConnectorPathBuilder.moveToward(p2, p1, r)
+                                        val post2 = ConnectorPathBuilder.moveToward(p2, p3, r)
+                                        moveTo(p0.x, p0.y)
+                                        lineTo(pre1.x, pre1.y)
+                                        quadraticTo(p1.x, p1.y, post1.x, post1.y)
+                                        lineTo(pre2.x, pre2.y)
+                                        quadraticTo(p2.x, p2.y, post2.x, post2.y)
+                                        lineTo(p3.x, p3.y)
+                                    } else {
+                                        moveTo(spec.start.x, spec.start.y)
+                                        lineTo(spec.end.x, spec.end.y)
+                                    }
+                                }
+                            }
+                            else -> Path().apply {
+                                moveTo(spec.start.x, spec.start.y)
+                                if (spec.isStraightSpine) {
+                                    lineTo(spec.end.x, spec.end.y)
+                                } else {
+                                    cubicTo(spec.cp1.x, spec.cp1.y, spec.cp2.x, spec.cp2.y, spec.end.x, spec.end.y)
+                                }
+                            }
+                        }
+
+                        val connectorEffect = when (connectorStyle) {
+                            ConnectorStyle.DASHED -> PathEffect.dashPathEffect(
+                                floatArrayOf(12f * scale, 8f * scale),
+                                if (animatedConnectors && !isLayoutLocked) -dashPhase * scale else 0f,
+                            )
+                            ConnectorStyle.DOTTED -> PathEffect.dashPathEffect(
+                                floatArrayOf(2.5f * scale, 8f * scale),
+                                if (animatedConnectors && !isLayoutLocked) -dashPhase * scale else 0f,
+                            )
+                            else -> null
+                        }
+
+                        if (extras.isDark && !isDimmedBranch) {
+                            drawPath(
+                                path = path,
+                                color = branchColor.copy(alpha = 0.14f),
+                                style = Stroke(width = glowWidth, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = connectorEffect),
+                            )
+                        }
                         drawPath(
                             path = path,
-                            color = branchColor.copy(alpha = 0.14f),
-                            style = Stroke(width = glowWidth, cap = StrokeCap.Round),
+                            color = branchColor.copy(alpha = branchAlpha),
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = connectorEffect),
                         )
                     }
-                    drawPath(
-                        path = path,
-                        color = branchColor.copy(alpha = branchAlpha),
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round),
-                    )
                 }
             }
 
@@ -785,22 +866,27 @@ fun CanvasViewport(
                     style = Stroke(width = linkStrokePx, cap = StrokeCap.Round, pathEffect = effect),
                 )
 
-                val angle = atan2(item.end.y - item.control.y, item.end.x - item.control.x)
-                val wing1 = Offset(
-                    x = item.end.x - arrowLen * cos(angle - arrowSpread),
-                    y = item.end.y - arrowLen * sin(angle - arrowSpread),
-                )
-                val wing2 = Offset(
-                    x = item.end.x - arrowLen * cos(angle + arrowSpread),
-                    y = item.end.y - arrowLen * sin(angle + arrowSpread),
-                )
-                val arrowPath = Path().apply {
-                    moveTo(item.end.x, item.end.y)
-                    lineTo(wing1.x, wing1.y)
-                    lineTo(wing2.x, wing2.y)
-                    close()
+                val arrowMode = LinkArrowMode.fromKey(item.link.arrowMode)
+                if (arrowMode == LinkArrowMode.ONE_WAY || arrowMode == LinkArrowMode.TWO_WAY) {
+                    val endArrow = CrossLinkGeometry.arrowhead(item.control, item.end, arrowLen, arrowSpread)
+                    val arrowPath = Path().apply {
+                        moveTo(endArrow.tip.x, endArrow.tip.y)
+                        lineTo(endArrow.wing1.x, endArrow.wing1.y)
+                        lineTo(endArrow.wing2.x, endArrow.wing2.y)
+                        close()
+                    }
+                    drawPath(path = arrowPath, color = linkColor)
                 }
-                drawPath(path = arrowPath, color = linkColor)
+                if (arrowMode == LinkArrowMode.TWO_WAY) {
+                    val startArrow = CrossLinkGeometry.arrowhead(item.control, item.start, arrowLen, arrowSpread)
+                    val startArrowPath = Path().apply {
+                        moveTo(startArrow.tip.x, startArrow.tip.y)
+                        lineTo(startArrow.wing1.x, startArrow.wing1.y)
+                        lineTo(startArrow.wing2.x, startArrow.wing2.y)
+                        close()
+                    }
+                    drawPath(path = startArrowPath, color = linkColor)
+                }
             }
 
             // 1d. Ghost Node dashed semi-transparent connectors (AI suggestions)

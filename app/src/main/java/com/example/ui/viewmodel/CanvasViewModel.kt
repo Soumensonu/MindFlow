@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.ConnectorStyle
 import com.example.data.local.LinkLineStyle
 import com.example.data.local.MindMapEntity
 import com.example.data.local.NodeChecklistItemEntity
@@ -74,6 +75,7 @@ data class OutlineRow(
 data class CanvasUiState(
     val map: MindMapEntity? = null,
     val layoutType: MapLayoutType = MapLayoutType.TREE_RIGHT,
+    val connectorStyle: ConnectorStyle = ConnectorStyle.CURVED,
     val viewMode: MapViewMode = MapViewMode.CANVAS,
     val allNodes: List<NodeEntity> = emptyList(),
     val visibleNodes: List<NodeEntity> = emptyList(),
@@ -217,6 +219,7 @@ class CanvasViewModel(
     ) { map, nodes, checklistItems, links, (control, meta) ->
         val (groups, allMaps, showDotGrid) = meta
         val layoutType = MapLayoutType.fromKey(map?.layoutType)
+        val connectorStyle = ConnectorStyle.fromKey(map?.connectorStyle)
         val visibleIds = NodeGeometry.computeVisibleNodeIds(nodes)
         val visibleNodes = nodes.filter { it.id in visibleIds }
         val hiddenCounts = NodeGeometry.computeHiddenDescendantCounts(nodes)
@@ -268,6 +271,7 @@ class CanvasViewModel(
         CanvasUiState(
             map = map,
             layoutType = layoutType,
+            connectorStyle = connectorStyle,
             viewMode = control.viewMode,
             allNodes = nodes,
             visibleNodes = visibleNodes,
@@ -323,6 +327,7 @@ class CanvasViewModel(
             checklistItems = state.allChecklistItems,
             links = state.links,
             groups = state.groups,
+            connectorStyle = map.connectorStyle,
         )
     }
 
@@ -1329,6 +1334,13 @@ class CanvasViewModel(
     fun toggleAnimatedConnectors() {
         val next = !(uiState.value.map?.animatedConnectors ?: false)
         viewModelScope.launch { repository.updateAnimatedConnectors(mapId, next) }
+    }
+
+    fun updateConnectorStyle(style: ConnectorStyle) {
+        val current = ConnectorStyle.fromKey(uiState.value.map?.connectorStyle)
+        if (current == style) return
+        recordUndoPoint()
+        viewModelScope.launch { repository.updateConnectorStyle(mapId, style) }
     }
 
     fun updateNodeMath(nodeId: Long, numericValue: Double?, numericUnit: String) {

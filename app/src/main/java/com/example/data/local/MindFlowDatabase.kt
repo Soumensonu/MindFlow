@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FolderEntity::class,
         NodeGroupEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class MindFlowDatabase : RoomDatabase() {
@@ -166,6 +166,18 @@ abstract class MindFlowDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration from Group 10–13 schema (v6) to Group 14 schema (v7).
+         * Adds per-map branch connectorStyle and cross-link arrowMode while keeping all
+         * existing maps, nodes, links, groups, checklists, and folders completely intact.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `mind_maps` ADD COLUMN `connectorStyle` TEXT NOT NULL DEFAULT 'CURVED'")
+                db.execSQL("ALTER TABLE `node_links` ADD COLUMN `arrowMode` TEXT NOT NULL DEFAULT 'ONE_WAY'")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MindFlowDatabase? = null
 
@@ -182,6 +194,7 @@ abstract class MindFlowDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
+                        MIGRATION_6_7,
                     )
                     .build()
                     .also { INSTANCE = it }

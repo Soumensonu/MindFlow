@@ -487,6 +487,7 @@ class MindFlowSyncEngine(
                         showSumRollup = m.optBoolean("showSumRollup", false),
                         handDrawnStyle = m.optBoolean("handDrawnStyle", false),
                         animatedConnectors = m.optBoolean("animatedConnectors", false),
+                        connectorStyle = m.optString("connectorStyle", "CURVED").ifBlank { "CURVED" },
                     )
                 )
                 appliedMapIds.add(mapId)
@@ -617,6 +618,7 @@ class MindFlowSyncEngine(
                         label = l.optString("label", ""),
                         lineStyle = l.optString("lineStyle", "DASHED"),
                         colorHex = l.optString("colorHex", "#38BDF8"),
+                        arrowMode = l.optString("arrowMode", "ONE_WAY").ifBlank { "ONE_WAY" },
                     )
                 )
             }

@@ -369,22 +369,36 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NodeShape.entries.forEach { shape ->
-                        val labelRes = when (shape) {
-                            NodeShape.ROUNDED -> R.string.shape_rounded
-                            NodeShape.PILL -> R.string.shape_pill
-                            NodeShape.RECTANGLE -> R.string.shape_rectangle
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NodeShape.entries.chunked(3).forEach { rowShapes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowShapes.forEach { shape ->
+                                val labelRes = when (shape) {
+                                    NodeShape.ROUNDED -> R.string.shape_rounded
+                                    NodeShape.PILL -> R.string.shape_pill
+                                    NodeShape.RECTANGLE -> R.string.shape_rectangle
+                                    NodeShape.UNDERLINE_LEAF -> R.string.shape_underline_leaf
+                                    NodeShape.CIRCLE -> R.string.shape_circle
+                                    NodeShape.HEXAGON -> R.string.shape_hexagon
+                                }
+                                FilterChip(
+                                    selected = settings.defaultNodeShape == shape,
+                                    onClick = { scope.launch { repository.setDefaultNodeShape(shape) } },
+                                    label = {
+                                        Text(
+                                            text = stringResource(labelRes),
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_shape_${shape.storageKey.lowercase()}"),
+                                )
+                            }
                         }
-                        FilterChip(
-                            selected = settings.defaultNodeShape == shape,
-                            onClick = { scope.launch { repository.setDefaultNodeShape(shape) } },
-                            label = { Text(stringResource(labelRes)) },
-                            modifier = Modifier.weight(1f),
-                        )
                     }
                 }
             }

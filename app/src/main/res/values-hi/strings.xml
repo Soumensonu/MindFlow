@@ -454,4 +454,21 @@
     <string name="quick_note_placeholder">इस शाखा के लिए विवरण, विचार या रिमाइंडर लिखें…</string>
     <string name="quick_note_clear">नोट हटाएं</string>
     <string name="cd_node_has_note">इस नोड में एक नोट है</string>
+
+    <!-- Group 14: Advanced Canvas Styles & Cross-Branch Relation Arrows -->
+    <string name="shape_underline_leaf">अंडरलाइन</string>
+    <string name="shape_circle">वृत्त</string>
+    <string name="shape_hexagon">षट्भुज</string>
+    <string name="sheet_connector_style_title">कनेक्टर स्टाइल</string>
+    <string name="connector_curved">घुमावदार</string>
+    <string name="connector_orthogonal">कोणीय</string>
+    <string name="connector_tapered">पतला छोर</string>
+    <string name="connector_dashed">डैश्ड</string>
+    <string name="connector_dotted">बिंदुदार</string>
+    <string name="sheet_link_arrow_mode">तीर की दिशा</string>
+    <string name="link_arrow_one_way">एकतरफा</string>
+    <string name="link_arrow_two_way">दोतरफा</string>
+    <string name="link_arrow_none">कोई तीर नहीं</string>
+    <string name="dialog_delete_link_title">संबंध तीर हटाएं?</string>
+    <string name="dialog_delete_link_body">यह क्रॉस-ब्रांच तीर और इसका लेबल मैप से हटा दिया जाएगा।</string>
 </resources>

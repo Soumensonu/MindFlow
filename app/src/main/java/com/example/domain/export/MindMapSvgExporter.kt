@@ -2,6 +2,8 @@ package com.example.domain.export
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import com.example.data.local.ConnectorStyle
+import com.example.data.local.LinkArrowMode
 import com.example.data.local.LinkLineStyle
 import com.example.data.local.MindMapEntity
 import com.example.data.local.NodeEntity
@@ -14,9 +16,12 @@ import com.example.domain.content.LatexMathHelper
 import com.example.domain.content.NodeGroupIdsCodec
 import com.example.domain.content.NodeProgress
 import com.example.domain.layout.BezierAnchorHelper
+import com.example.domain.layout.ConnectorPathBuilder
+import com.example.domain.layout.CrossLinkGeometry
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodeGeometry
 import com.example.domain.layout.NodePalette
+import com.example.domain.layout.NodeShapeGeometry
 import com.example.domain.layout.WorldBounds
 import com.example.domain.layout.WorldPoint
 import java.text.SimpleDateFormat
@@ -50,6 +55,7 @@ object MindMapSvgExporter {
         val nodeById = visibleNodes.associateBy { it.id }
         val sizes = visibleNodes.associate { it.id to NodeGeometry.estimateNodeSizeDp(it) }
         val layoutType = MapLayoutType.fromKey(map.layoutType)
+        val connectorStyle = ConnectorStyle.fromKey(map.connectorStyle)
 
         val bounds = NodeGeometry.computeBounds(visibleNodes, extraPaddingDp = 88f)
             ?: WorldBounds(-240f, -160f, 240f, 160f)
@@ -187,7 +193,7 @@ object MindMapSvgExporter {
             }
         }
 
-        // 2. Curved / stepped branch connectors
+        // 2. Curved / orthogonal / tapered / dashed / dotted branch connectors
         for (child in visibleNodes) {
             val parentId = child.parentId ?: continue
             val parent = nodeById[parentId] ?: continue
@@ -204,79 +210,85 @@ object MindMapSvgExporter {
             )
             val colorHex = normalizeHex(child.colorHex, "#7C9BFF")
             val strokeW = if (spec.isStraightSpine) "3.6" else "2.6"
-            val pathData = if (spec.isStraightSpine) {
-                "M ${fmt(spec.start.x)} ${fmt(spec.start.y)} L ${fmt(spec.end.x)} ${fmt(spec.end.y)}"
+            val pathData = ConnectorPathBuilder.toSvgPathData(
+                style = if (spec.isStraightSpine) ConnectorStyle.CURVED else connectorStyle,
+                spec = spec,
+                layoutType = layoutType,
+                startHalfWidth = 5.0f,
+                endHalfWidth = 1.2f,
+            )
+            if (connectorStyle == ConnectorStyle.TAPERED && !spec.isStraightSpine) {
+                sb.append("  <path d=\"").append(pathData).append("\" fill=\"").append(colorHex)
+                    .append("\" fill-opacity=\"0.92\" />\n")
             } else {
-                "M ${fmt(spec.start.x)} ${fmt(spec.start.y)} " +
-                    "C ${fmt(spec.cp1.x)} ${fmt(spec.cp1.y)}, ${fmt(spec.cp2.x)} ${fmt(spec.cp2.y)}, " +
-                    "${fmt(spec.end.x)} ${fmt(spec.end.y)}"
+                val dashAttr = when (connectorStyle) {
+                    ConnectorStyle.DASHED -> " stroke-dasharray=\"10 7\""
+                    ConnectorStyle.DOTTED -> " stroke-dasharray=\"2 7\""
+                    else -> ""
+                }
+                sb.append("  <path d=\"").append(pathData).append("\" fill=\"none\" stroke=\"")
+                    .append(colorHex).append("\" stroke-width=\"").append(strokeW)
+                    .append("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"").append(dashAttr).append(" />\n")
             }
-            sb.append("  <path d=\"").append(pathData).append("\" fill=\"none\" stroke=\"")
-                .append(colorHex).append("\" stroke-width=\"").append(strokeW)
-                .append("\" stroke-linecap=\"round\" />\n")
         }
 
-        // 3. Cross-Links with arrowheads & pill labels
+        // 3. Cross-Links with shape-aware borders, arrow modes & pill labels
         for (link in links) {
             val from = nodeById[link.fromNodeId] ?: continue
             val to = nodeById[link.toNodeId] ?: continue
-            val pFrom = toScreen(from.posX, from.posY)
-            val pTo = toScreen(to.posX, to.posY)
-            val dx = pTo.x - pFrom.x
-            val dy = pTo.y - pFrom.y
-            val dist = hypot(dx, dy).coerceAtLeast(1f)
-            val nx = -dy / dist
-            val ny = dx / dist
-            val arch = (dist * 0.22f).coerceIn(32f, 110f)
-            val cx = (pFrom.x + pTo.x) / 2f + nx * arch
-            val cy = (pFrom.y + pTo.y) / 2f + ny * arch
-
+            val fromSize = sizes.getValue(from.id)
             val toSize = sizes.getValue(to.id)
-            val rx = toSize.widthDp / 2f + 5f
-            val ry = toSize.heightDp / 2f + 5f
-            val tx = pTo.x - cx
-            val ty = pTo.y - cy
-            val tLen = hypot(tx, ty).coerceAtLeast(1f)
-            val ux = tx / tLen
-            val uy = ty / tLen
-            val hit = 1f / hypot(ux / rx, uy / ry).coerceAtLeast(0.001f)
-            val endX = pTo.x - ux * hit
-            val endY = pTo.y - uy * hit
-
+            val curve = CrossLinkGeometry.computeCurve(
+                fromCenter = toScreen(from.posX, from.posY),
+                fromWidth = fromSize.widthDp,
+                fromHeight = fromSize.heightDp,
+                fromShape = NodeShape.fromKey(from.shape),
+                toCenter = toScreen(to.posX, to.posY),
+                toWidth = toSize.widthDp,
+                toHeight = toSize.heightDp,
+                toShape = NodeShape.fromKey(to.shape),
+                scale = 1f,
+            )
             val lColor = normalizeHex(link.colorHex, "#38BDF8")
             val dash = when (LinkLineStyle.fromKey(link.lineStyle)) {
                 LinkLineStyle.SOLID -> ""
                 LinkLineStyle.DASHED -> " stroke-dasharray=\"9 6\""
                 LinkLineStyle.DOTTED -> " stroke-dasharray=\"2 6\""
             }
-            sb.append("  <path d=\"M ").append(fmt(pFrom.x)).append(' ').append(fmt(pFrom.y))
-                .append(" Q ").append(fmt(cx)).append(' ').append(fmt(cy))
-                .append(' ').append(fmt(endX)).append(' ').append(fmt(endY))
+            sb.append("  <path d=\"M ").append(fmt(curve.start.x)).append(' ').append(fmt(curve.start.y))
+                .append(" Q ").append(fmt(curve.control.x)).append(' ').append(fmt(curve.control.y))
+                .append(' ').append(fmt(curve.end.x)).append(' ').append(fmt(curve.end.y))
                 .append("\" fill=\"none\" stroke=\"").append(lColor)
                 .append("\" stroke-width=\"2\" stroke-linecap=\"round\"").append(dash).append(" />\n")
 
-            val angle = atan2(endY - cy, endX - cx)
+            val arrowMode = LinkArrowMode.fromKey(link.arrowMode)
             val arrowLen = 9f
             val spread = 0.45f
-            val ax1 = endX - arrowLen * cos(angle - spread)
-            val ay1 = endY - arrowLen * sin(angle - spread)
-            val ax2 = endX - arrowLen * cos(angle + spread)
-            val ay2 = endY - arrowLen * sin(angle + spread)
-            sb.append("  <polygon points=\"")
-                .append(fmt(endX)).append(',').append(fmt(endY)).append(' ')
-                .append(fmt(ax1)).append(',').append(fmt(ay1)).append(' ')
-                .append(fmt(ax2)).append(',').append(fmt(ay2))
-                .append("\" fill=\"").append(lColor).append("\" />\n")
+            if (arrowMode == LinkArrowMode.ONE_WAY || arrowMode == LinkArrowMode.TWO_WAY) {
+                val endArrow = CrossLinkGeometry.arrowhead(curve.control, curve.end, arrowLen, spread)
+                sb.append("  <polygon points=\"")
+                    .append(fmt(endArrow.tip.x)).append(',').append(fmt(endArrow.tip.y)).append(' ')
+                    .append(fmt(endArrow.wing1.x)).append(',').append(fmt(endArrow.wing1.y)).append(' ')
+                    .append(fmt(endArrow.wing2.x)).append(',').append(fmt(endArrow.wing2.y))
+                    .append("\" fill=\"").append(lColor).append("\" />\n")
+            }
+            if (arrowMode == LinkArrowMode.TWO_WAY) {
+                val startArrow = CrossLinkGeometry.arrowhead(curve.control, curve.start, arrowLen, spread)
+                sb.append("  <polygon points=\"")
+                    .append(fmt(startArrow.tip.x)).append(',').append(fmt(startArrow.tip.y)).append(' ')
+                    .append(fmt(startArrow.wing1.x)).append(',').append(fmt(startArrow.wing1.y)).append(' ')
+                    .append(fmt(startArrow.wing2.x)).append(',').append(fmt(startArrow.wing2.y))
+                    .append("\" fill=\"").append(lColor).append("\" />\n")
+            }
 
             val lbl = link.label.trim()
             if (lbl.isNotEmpty()) {
-                val mx = 0.25f * pFrom.x + 0.5f * cx + 0.25f * endX
-                val my = 0.25f * pFrom.y + 0.5f * cy + 0.25f * endY
+                val mid = CrossLinkGeometry.evalQuadratic(curve.start, curve.control, curve.end, 0.5f)
                 val pw = (lbl.length * 5.8f + 14f).coerceAtLeast(36f)
-                sb.append("  <rect x=\"").append(fmt(mx - pw / 2f)).append("\" y=\"").append(fmt(my - 9f))
+                sb.append("  <rect x=\"").append(fmt(mid.x - pw / 2f)).append("\" y=\"").append(fmt(mid.y - 9f))
                     .append("\" width=\"").append(fmt(pw)).append("\" height=\"18\" rx=\"9\" fill=\"")
                     .append(pillBgHex).append("\" stroke=\"").append(lColor).append("\" stroke-width=\"1\" />\n")
-                sb.append("  <text x=\"").append(fmt(mx)).append("\" y=\"").append(fmt(my + 3.5f))
+                sb.append("  <text x=\"").append(fmt(mid.x)).append("\" y=\"").append(fmt(mid.y + 3.5f))
                     .append("\" text-anchor=\"middle\" font-size=\"9.5\" font-weight=\"600\" fill=\"")
                     .append(lColor).append("\">").append(escapeXml(lbl)).append("</text>\n")
             }
@@ -292,23 +304,56 @@ object MindMapSvgExporter {
             val h = sz.heightDp
             val left = cx - w / 2f
             val top = cy - h / 2f
-            val rx = when (NodeShape.fromKey(node.shape)) {
-                NodeShape.PILL -> h / 2f
-                NodeShape.RECTANGLE -> 5f
-                NodeShape.ROUNDED -> if (node.isMainRoot) 18f else 13f
-            }
+            val shapeEnum = NodeShape.fromKey(node.shape)
             val fillHex = normalizeHex(node.colorHex, "#5B7CFA")
-            val textHex = normalizeHex(node.textColorHex, NodePalette.readableTextHex(fillHex))
+            val isUnderlineLeaf = shapeEnum == NodeShape.UNDERLINE_LEAF
+            val textHex = if (isUnderlineLeaf) {
+                titleHex
+            } else {
+                normalizeHex(node.textColorHex, NodePalette.readableTextHex(fillHex))
+            }
             val strokeAttr = if (node.isFloating) {
-                " stroke=\"$textHex\" stroke-opacity=\"0.75\" stroke-width=\"1.4\" stroke-dasharray=\"5 4\""
+                " stroke=\"${if (isUnderlineLeaf) fillHex else textHex}\" stroke-opacity=\"0.75\" stroke-width=\"1.4\" stroke-dasharray=\"5 4\""
             } else {
                 " stroke=\"#000000\" stroke-opacity=\"${if (lightBackground) "0.14" else "0.28"}\" stroke-width=\"1\""
             }
 
-            sb.append("  <rect x=\"").append(fmt(left)).append("\" y=\"").append(fmt(top))
-                .append("\" width=\"").append(fmt(w)).append("\" height=\"").append(fmt(h))
-                .append("\" rx=\"").append(fmt(rx)).append("\" ry=\"").append(fmt(rx))
-                .append("\" fill=\"").append(fillHex).append('"').append(strokeAttr).append(" />\n")
+            when (shapeEnum) {
+                NodeShape.UNDERLINE_LEAF -> {
+                    sb.append("  <line x1=\"").append(fmt(left + 4f)).append("\" y1=\"").append(fmt(top + h - 3f))
+                        .append("\" x2=\"").append(fmt(left + w - 4f)).append("\" y2=\"").append(fmt(top + h - 3f))
+                        .append("\" stroke=\"").append(fillHex)
+                        .append("\" stroke-width=\"3\" stroke-linecap=\"round\" />\n")
+                }
+
+                NodeShape.CIRCLE -> {
+                    val radius = maxOf(w, h) / 2f
+                    sb.append("  <circle cx=\"").append(fmt(cx)).append("\" cy=\"").append(fmt(cy))
+                        .append("\" r=\"").append(fmt(radius))
+                        .append("\" fill=\"").append(fillHex).append('"').append(strokeAttr).append(" />\n")
+                }
+
+                NodeShape.HEXAGON -> {
+                    val pts = NodeShapeGeometry.hexagonPoints(left, top, w, h)
+                    val ptStr = pts.joinToString(" ") { p -> "${fmt(p.x)},${fmt(p.y)}" }
+                    sb.append("  <polygon points=\"").append(ptStr)
+                        .append("\" fill=\"").append(fillHex).append('"').append(strokeAttr).append(" />\n")
+                }
+
+                NodeShape.PILL,
+                NodeShape.RECTANGLE,
+                NodeShape.ROUNDED -> {
+                    val rx = when (shapeEnum) {
+                        NodeShape.PILL -> h / 2f
+                        NodeShape.RECTANGLE -> 5f
+                        else -> if (node.isMainRoot) 18f else 13f
+                    }
+                    sb.append("  <rect x=\"").append(fmt(left)).append("\" y=\"").append(fmt(top))
+                        .append("\" width=\"").append(fmt(w)).append("\" height=\"").append(fmt(h))
+                        .append("\" rx=\"").append(fmt(rx)).append("\" ry=\"").append(fmt(rx))
+                        .append("\" fill=\"").append(fillHex).append('"').append(strokeAttr).append(" />\n")
+                }
+            }
 
             val displayText = buildString {
                 if (node.iconEmoji.isNotBlank()) append(node.iconEmoji.trim()).append(' ')
@@ -348,14 +393,14 @@ object MindMapSvgExporter {
             }
 
             if (progress != null && progress.hasAnyProgress) {
-                val barW = (w - 20f).coerceAtLeast(20f)
-                val barX = left + 10f
+                val barW = (w - (if (isUnderlineLeaf) 8f else 20f)).coerceAtLeast(20f)
+                val barX = left + (if (isUnderlineLeaf) 4f else 10f)
                 val barY = top + h - 4.5f
                 val barFillW = barW * progress.fraction.coerceIn(0f, 1f)
-                val fillCol = if (progress.percent == 100) "#10B981" else textHex
+                val fillCol = if (progress.percent == 100) "#10B981" else if (isUnderlineLeaf) fillHex else textHex
                 sb.append("  <rect x=\"").append(fmt(barX)).append("\" y=\"").append(fmt(barY))
                     .append("\" width=\"").append(fmt(barW)).append("\" height=\"3\" rx=\"1.5\" fill=\"")
-                    .append(textHex).append("\" fill-opacity=\"0.25\" />\n")
+                    .append(if (isUnderlineLeaf) fillHex else textHex).append("\" fill-opacity=\"0.25\" />\n")
                 if (barFillW > 0.5f) {
                     sb.append("  <rect x=\"").append(fmt(barX)).append("\" y=\"").append(fmt(barY))
                         .append("\" width=\"").append(fmt(barFillW)).append("\" height=\"3\" rx=\"1.5\" fill=\"")

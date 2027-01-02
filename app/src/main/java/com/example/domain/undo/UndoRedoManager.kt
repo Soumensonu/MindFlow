@@ -11,6 +11,7 @@ data class MapSnapshot(
     val checklistItems: List<NodeChecklistItemEntity> = emptyList(),
     val links: List<NodeLinkEntity> = emptyList(),
     val groups: List<NodeGroupEntity> = emptyList(),
+    val connectorStyle: String = "CURVED",
 )
 
 /**

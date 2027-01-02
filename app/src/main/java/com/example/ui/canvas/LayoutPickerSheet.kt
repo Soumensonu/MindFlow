@@ -36,12 +36,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.ConnectorStyle
+import com.example.domain.layout.ConnectorPathBuilder
 import com.example.domain.layout.MapLayoutType
 import com.example.ui.theme.MindFlowTheme
 import kotlin.math.PI
@@ -54,6 +60,8 @@ fun LayoutPickerBottomSheet(
     currentLayout: MapLayoutType,
     onSelectLayout: (MapLayoutType) -> Unit,
     onDismiss: () -> Unit,
+    currentConnectorStyle: ConnectorStyle = ConnectorStyle.CURVED,
+    onSelectConnectorStyle: ((ConnectorStyle) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val extras = MindFlowTheme.extras
@@ -71,6 +79,69 @@ fun LayoutPickerBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (onSelectConnectorStyle != null) {
+                Text(
+                    text = stringResource(R.string.sheet_connector_style_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ConnectorStyle.entries.forEach { styleOption ->
+                        val selected = styleOption == currentConnectorStyle
+                        val labelRes = when (styleOption) {
+                            ConnectorStyle.CURVED -> R.string.connector_curved
+                            ConnectorStyle.ORTHOGONAL -> R.string.connector_orthogonal
+                            ConnectorStyle.TAPERED -> R.string.connector_tapered
+                            ConnectorStyle.DASHED -> R.string.connector_dashed
+                            ConnectorStyle.DOTTED -> R.string.connector_dotted
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else extras.subtleBorder,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectConnectorStyle(styleOption) }
+                                .testTag("connector_style_${styleOption.storageKey.lowercase()}"),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                            ) {
+                                ConnectorStyleThumbnail(
+                                    style = styleOption,
+                                    accentColor = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(22.dp)
+                                        .padding(horizontal = 4.dp),
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
             Text(
                 text = stringResource(R.string.sheet_layout_title),
                 style = MaterialTheme.typography.titleLarge,
@@ -146,6 +217,85 @@ fun LayoutPickerBottomSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectorStyleThumbnail(
+    style: ConnectorStyle,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val start = Offset(2f, size.height * 0.78f)
+        val end = Offset(size.width - 2f, size.height * 0.22f)
+        val mx = (start.x + end.x) / 2f
+        val cp1 = Offset(mx, start.y)
+        val cp2 = Offset(mx, end.y)
+        val strokeW = 2.2.dp.toPx()
+
+        when (style) {
+            ConnectorStyle.TAPERED -> {
+                val poly = ConnectorPathBuilder.taperedPolygonPoints(
+                    start = start,
+                    cp1 = cp1,
+                    cp2 = cp2,
+                    end = end,
+                    startHalfWidth = 3.8.dp.toPx(),
+                    endHalfWidth = 0.8.dp.toPx(),
+                    segments = 12,
+                )
+                val path = Path().apply {
+                    poly.forEachIndexed { idx, p ->
+                        if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                    }
+                    close()
+                }
+                drawPath(path, color = accentColor)
+            }
+            ConnectorStyle.ORTHOGONAL -> {
+                val pts = ConnectorPathBuilder.orthogonalPoints(start, end, preferVertical = false)
+                val path = Path().apply {
+                    if (pts.size == 4) {
+                        val r = 4.dp.toPx()
+                        val pre1 = ConnectorPathBuilder.moveToward(pts[1], pts[0], r)
+                        val post1 = ConnectorPathBuilder.moveToward(pts[1], pts[2], r)
+                        val pre2 = ConnectorPathBuilder.moveToward(pts[2], pts[1], r)
+                        val post2 = ConnectorPathBuilder.moveToward(pts[2], pts[3], r)
+                        moveTo(pts[0].x, pts[0].y)
+                        lineTo(pre1.x, pre1.y)
+                        quadraticTo(pts[1].x, pts[1].y, post1.x, post1.y)
+                        lineTo(pre2.x, pre2.y)
+                        quadraticTo(pts[2].x, pts[2].y, post2.x, post2.y)
+                        lineTo(pts[3].x, pts[3].y)
+                    } else {
+                        moveTo(start.x, start.y)
+                        lineTo(end.x, end.y)
+                    }
+                }
+                drawPath(
+                    path = path,
+                    color = accentColor,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+            else -> {
+                val effect = when (style) {
+                    ConnectorStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(9f, 6f), 0f)
+                    ConnectorStyle.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(2f, 7f), 0f)
+                    else -> null
+                }
+                val path = Path().apply {
+                    moveTo(start.x, start.y)
+                    cubicTo(cp1.x, cp1.y, cp2.x, cp2.y, end.x, end.y)
+                }
+                drawPath(
+                    path = path,
+                    color = accentColor,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round, pathEffect = effect),
+                )
             }
         }
     }

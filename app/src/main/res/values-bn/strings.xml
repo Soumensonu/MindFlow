@@ -454,4 +454,21 @@
     <string name="quick_note_placeholder">এই শাখার বিস্তারিত, ধারণা বা রিমাইন্ডার লিখুন…</string>
     <string name="quick_note_clear">নোট মুছুন</string>
     <string name="cd_node_has_note">এই নোডে একটি নোট আছে</string>
+
+    <!-- Group 14: Advanced Canvas Styles & Cross-Branch Relation Arrows -->
+    <string name="shape_underline_leaf">আন্ডারলাইন</string>
+    <string name="shape_circle">বৃত্ত</string>
+    <string name="shape_hexagon">ষড়ভুজ</string>
+    <string name="sheet_connector_style_title">সংযোগ লাইনের ধরন</string>
+    <string name="connector_curved">বাঁকানো</string>
+    <string name="connector_orthogonal">কৌণিক</string>
+    <string name="connector_tapered">সরু প্রান্ত</string>
+    <string name="connector_dashed">ড্যাশড</string>
+    <string name="connector_dotted">বিন্দুযুক্ত</string>
+    <string name="sheet_link_arrow_mode">তীরের দিক</string>
+    <string name="link_arrow_one_way">একমুখী</string>
+    <string name="link_arrow_two_way">দ্বিমুখী</string>
+    <string name="link_arrow_none">তীর নেই</string>
+    <string name="dialog_delete_link_title">সংযোগ তীর মুছে ফেলবেন?</string>
+    <string name="dialog_delete_link_body">এই শাখা-সংযোগ তীর এবং এর লেবেল ম্যাপ থেকে মুছে ফেলা হবে।</string>
 </resources>

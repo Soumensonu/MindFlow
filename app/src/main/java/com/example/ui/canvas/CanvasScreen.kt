@@ -468,6 +468,7 @@ fun CanvasScreen(
                             scale = scale,
                             viewportSize = viewportSize,
                             showDotGrid = uiState.showDotGrid,
+                            connectorStyle = uiState.connectorStyle,
                             imageStorage = imageStorage,
                             onViewportSizeChanged = { viewportSize = it },
                             onPanZoom = { panDelta, zoomFactor, centroid ->
@@ -939,6 +940,8 @@ fun CanvasScreen(
         LayoutPickerBottomSheet(
             currentLayout = uiState.layoutType,
             onSelectLayout = { selected -> viewModel.applyLayout(selected) },
+            currentConnectorStyle = uiState.connectorStyle,
+            onSelectConnectorStyle = { style -> viewModel.updateConnectorStyle(style) },
             onDismiss = { showLayoutPicker = false },
         )
     }

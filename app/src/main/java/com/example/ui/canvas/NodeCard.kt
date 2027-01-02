@@ -165,20 +165,53 @@ fun MindMapNodeCard(
         node.hasInterMapLink || tags.isNotEmpty() || progress.hasAnyProgress || hasSum ||
         hasPriorityBadge || hasDueDate || hasSubtaskRollupBadge || node.isTaskDone
 
-    val nodeShape: Shape = when (NodeShape.fromKey(node.shape)) {
+    val nodeShapeEnum = NodeShape.fromKey(node.shape)
+    val isUnderlineLeaf = nodeShapeEnum == NodeShape.UNDERLINE_LEAF
+    val isCircleNode = nodeShapeEnum == NodeShape.CIRCLE
+    val isHexagonNode = nodeShapeEnum == NodeShape.HEXAGON
+
+    val hexagonShape = remember {
+        androidx.compose.foundation.shape.GenericShape { size, _ ->
+            val pts = com.example.domain.layout.NodeShapeGeometry.hexagonPoints(0f, 0f, size.width, size.height)
+            pts.forEachIndexed { idx, p ->
+                if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+            }
+            close()
+        }
+    }
+
+    val nodeShape: Shape = when (nodeShapeEnum) {
         NodeShape.ROUNDED -> RoundedCornerShape(if (isRoot) 20.dp else 14.dp)
         NodeShape.PILL -> CircleShape
         NodeShape.RECTANGLE -> RoundedCornerShape(4.dp)
+        NodeShape.UNDERLINE_LEAF -> RoundedCornerShape(8.dp)
+        NodeShape.CIRCLE -> CircleShape
+        NodeShape.HEXAGON -> hexagonShape
     }
 
     val backgroundColor = remember(node.colorHex) {
         NodePalette.parseColor(node.colorHex, Color(0xFF5B7CFA))
     }
-    val textColor = remember(node.textColorHex, node.colorHex) {
-        NodePalette.parseColor(node.textColorHex, NodePalette.parseColor(NodePalette.readableTextHex(node.colorHex)))
+    val surfaceFillColor = if (isUnderlineLeaf) {
+        when {
+            isSearchHighlighted -> Color(0xFFFBBF24).copy(alpha = if (extras.isDark) 0.16f else 0.18f)
+            isLinkSource -> Color(0xFF38BDF8).copy(alpha = if (extras.isDark) 0.14f else 0.14f)
+            isSelected -> backgroundColor.copy(alpha = if (extras.isDark) 0.18f else 0.12f)
+            else -> Color.Transparent
+        }
+    } else {
+        backgroundColor
+    }
+    val textColor = if (isUnderlineLeaf) {
+        MaterialTheme.colorScheme.onBackground
+    } else {
+        remember(node.textColorHex, node.colorHex) {
+            NodePalette.parseColor(node.textColorHex, NodePalette.parseColor(NodePalette.readableTextHex(node.colorHex)))
+        }
     }
 
     val borderStroke = when {
+        isUnderlineLeaf || isHexagonNode -> null
         isSearchHighlighted -> BorderStroke(3.5.dp, Color(0xFFFBBF24))
         isLinkSource -> BorderStroke(3.dp, Color(0xFF38BDF8))
         isSelected -> BorderStroke(3.dp, extras.selectionHalo)
@@ -223,7 +256,7 @@ fun MindMapNodeCard(
             .alpha(finalAlpha),
         contentAlignment = Alignment.Center,
     ) {
-        val sketchyModifier = if (handDrawnStyle) {
+        val sketchyModifier = if (handDrawnStyle && !isUnderlineLeaf) {
             Modifier.drawWithContent {
                 drawContent()
                 val sketchColor = if (isSelected) extras.selectionHalo else textColor.copy(alpha = 0.72f)
@@ -236,6 +269,66 @@ fun MindMapNodeCard(
             }
         } else {
             Modifier
+        }
+
+        val shapeOutlineModifier = when {
+            isHexagonNode -> Modifier.drawWithContent {
+                drawContent()
+                val pts = com.example.domain.layout.NodeShapeGeometry.hexagonPoints(0f, 0f, size.width, size.height)
+                val hexPath = Path().apply {
+                    pts.forEachIndexed { idx, p -> if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
+                    close()
+                }
+                val strokeColor = when {
+                    isSearchHighlighted -> Color(0xFFFBBF24)
+                    isLinkSource -> Color(0xFF38BDF8)
+                    isSelected -> extras.selectionHalo
+                    extras.isDark -> Color.White.copy(alpha = 0.28f)
+                    else -> Color.Black.copy(alpha = 0.16f)
+                }
+                val strokeW = when {
+                    isSearchHighlighted -> 3.5.dp.toPx()
+                    isLinkSource || isSelected -> 3.dp.toPx()
+                    else -> 1.25.dp.toPx()
+                }
+                drawPath(
+                    path = hexPath,
+                    color = strokeColor,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+
+            isUnderlineLeaf -> Modifier.drawWithContent {
+                drawContent()
+                val lineColor = when {
+                    isSearchHighlighted -> Color(0xFFFBBF24)
+                    isLinkSource -> Color(0xFF38BDF8)
+                    isSelected -> extras.selectionHalo
+                    else -> backgroundColor
+                }
+                val lineH = if (isSelected || isSearchHighlighted || isLinkSource) 3.8.dp.toPx() else 2.6.dp.toPx()
+                val y = size.height - lineH / 2f
+                drawLine(
+                    color = lineColor.copy(alpha = if (progress.hasAnyProgress) 0.30f else 0.95f),
+                    start = Offset(2.dp.toPx(), y),
+                    end = Offset(size.width - 2.dp.toPx(), y),
+                    strokeWidth = lineH,
+                    cap = StrokeCap.Round,
+                )
+                if (progress.hasAnyProgress) {
+                    val fillColor = if (progress.percent == 100) Color(0xFF10B981) else lineColor
+                    val endX = 2.dp.toPx() + (size.width - 4.dp.toPx()) * progress.fraction.coerceIn(0f, 1f)
+                    drawLine(
+                        color = fillColor,
+                        start = Offset(2.dp.toPx(), y),
+                        end = Offset(endX, y),
+                        strokeWidth = lineH,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+
+            else -> Modifier
         }
 
         val nodeSurfaceModifier = Modifier
@@ -285,9 +378,10 @@ fun MindMapNodeCard(
                 }
             )
             .then(sketchyModifier)
+            .then(shapeOutlineModifier)
             .testTag("node_card_${node.id}")
 
-        val progressBarModifier = if (progress.hasAnyProgress) {
+        val progressBarModifier = if (progress.hasAnyProgress && !isUnderlineLeaf && !isCircleNode) {
             val barColor = if (progress.percent == 100) Color(0xFF10B981) else textColor.copy(alpha = 0.95f)
             val barTrack = textColor.copy(alpha = 0.20f)
             val barFraction = progress.fraction.coerceIn(0f, 1f)
@@ -310,30 +404,57 @@ fun MindMapNodeCard(
             Modifier
         }
 
+        val hPad = when {
+            isHexagonNode -> if (isRoot) 30.dp else 24.dp
+            isCircleNode -> 18.dp
+            isUnderlineLeaf -> 8.dp
+            isRoot -> 20.dp
+            else -> 14.dp
+        }
+        val vTopPad = when {
+            isCircleNode -> 18.dp
+            isUnderlineLeaf -> 6.dp
+            isRoot -> 12.dp
+            else -> 9.dp
+        }
+        val vBottomPad = when {
+            isCircleNode -> 18.dp
+            isUnderlineLeaf -> 8.dp
+            progress.hasAnyProgress -> if (isRoot) 14.dp else 12.dp
+            isRoot -> 12.dp
+            else -> 9.dp
+        }
+
         Surface(
             shape = nodeShape,
-            color = backgroundColor,
+            color = surfaceFillColor,
             border = borderStroke,
-            shadowElevation = if (isSelected || isSearchHighlighted) 12.dp else if (isRoot) 8.dp else 4.dp,
+            shadowElevation = when {
+                isUnderlineLeaf -> 0.dp
+                isSelected || isSearchHighlighted -> 12.dp
+                isRoot -> 8.dp
+                else -> 4.dp
+            },
             modifier = nodeSurfaceModifier.then(progressBarModifier),
         ) {
             Column(
                 modifier = Modifier
                     .widthIn(
-                        min = NodeGeometry.NODE_MIN_WIDTH_DP.dp,
-                        max = if (isRoot) NodeGeometry.ROOT_MAX_WIDTH_DP.dp else NodeGeometry.NODE_MAX_WIDTH_DP.dp,
+                        min = if (isCircleNode) 82.dp else NodeGeometry.NODE_MIN_WIDTH_DP.dp,
+                        max = when {
+                            isCircleNode -> 136.dp
+                            isRoot -> NodeGeometry.ROOT_MAX_WIDTH_DP.dp
+                            else -> NodeGeometry.NODE_MAX_WIDTH_DP.dp
+                        },
                     )
                     .padding(
-                        start = if (isRoot) 20.dp else 14.dp,
-                        end = if (isRoot) 20.dp else 14.dp,
-                        top = if (isRoot) 12.dp else 9.dp,
-                        bottom = if (progress.hasAnyProgress) {
-                            if (isRoot) 14.dp else 12.dp
-                        } else {
-                            if (isRoot) 12.dp else 9.dp
-                        },
+                        start = hPad,
+                        end = hPad,
+                        top = vTopPad,
+                        bottom = vBottomPad,
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
                 // Attached Image Thumbnail (offline internal storage)
                 if (thumbnail != null && node.imagePath != null) {

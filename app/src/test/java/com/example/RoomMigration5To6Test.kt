@@ -181,6 +181,7 @@ class RoomMigration5To6Test {
                 MindFlowDatabase.MIGRATION_3_4,
                 MindFlowDatabase.MIGRATION_4_5,
                 MindFlowDatabase.MIGRATION_5_6,
+                MindFlowDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()

@@ -600,4 +600,21 @@
     <string name="quick_note_placeholder">Write details, ideas, or reminders for this branch…</string>
     <string name="quick_note_clear">Clear note</string>
     <string name="cd_node_has_note">This node has a note</string>
+
+    <!-- Group 14: Advanced Canvas Styles & Cross-Branch Relation Arrows -->
+    <string name="shape_underline_leaf">Underline</string>
+    <string name="shape_circle">Circle</string>
+    <string name="shape_hexagon">Hexagon</string>
+    <string name="sheet_connector_style_title">Connector Style</string>
+    <string name="connector_curved">Curved</string>
+    <string name="connector_orthogonal">Elbow</string>
+    <string name="connector_tapered">Tapered</string>
+    <string name="connector_dashed">Dashed</string>
+    <string name="connector_dotted">Dotted</string>
+    <string name="sheet_link_arrow_mode">Arrow Direction</string>
+    <string name="link_arrow_one_way">One-way</string>
+    <string name="link_arrow_two_way">Two-way</string>
+    <string name="link_arrow_none">No arrow</string>
+    <string name="dialog_delete_link_title">Delete Relation Arrow?</string>
+    <string name="dialog_delete_link_body">This cross-branch arrow and its label will be removed from the map.</string>
 </resources>

@@ -173,6 +173,7 @@ class MindFlowBackupManager(
                             put("showSumRollup", m.showSumRollup)
                             put("handDrawnStyle", m.handDrawnStyle)
                             put("animatedConnectors", m.animatedConnectors)
+                            put("connectorStyle", m.connectorStyle)
                         })
                     }
                 })
@@ -233,6 +234,7 @@ class MindFlowBackupManager(
                             put("label", l.label)
                             put("lineStyle", l.lineStyle)
                             put("colorHex", l.colorHex)
+                            put("arrowMode", l.arrowMode)
                         })
                     }
                 })
@@ -436,6 +438,7 @@ class MindFlowBackupManager(
                         showSumRollup = m.optBoolean("showSumRollup", false),
                         handDrawnStyle = m.optBoolean("handDrawnStyle", false),
                         animatedConnectors = m.optBoolean("animatedConnectors", false),
+                        connectorStyle = m.optString("connectorStyle", "CURVED").ifBlank { "CURVED" },
                     )
                 )
                 mapIdMap[oldId] = newId
@@ -578,6 +581,7 @@ class MindFlowBackupManager(
                         label = l.optString("label", ""),
                         lineStyle = l.optString("lineStyle", "DASHED"),
                         colorHex = l.optString("colorHex", "#38BDF8"),
+                        arrowMode = l.optString("arrowMode", "ONE_WAY").ifBlank { "ONE_WAY" },
                     )
                 )
             }

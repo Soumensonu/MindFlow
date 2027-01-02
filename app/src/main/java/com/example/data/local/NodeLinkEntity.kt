@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -13,6 +14,17 @@ enum class LinkLineStyle(val storageKey: String, val label: String) {
     companion object {
         fun fromKey(key: String?): LinkLineStyle =
             entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: DASHED
+    }
+}
+
+enum class LinkArrowMode(val storageKey: String) {
+    ONE_WAY("ONE_WAY"),
+    TWO_WAY("TWO_WAY"),
+    NONE("NONE");
+
+    companion object {
+        fun fromKey(key: String?): LinkArrowMode =
+            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: ONE_WAY
     }
 }
 
@@ -53,4 +65,6 @@ data class NodeLinkEntity(
     val label: String = "",
     val lineStyle: String = LinkLineStyle.DASHED.storageKey,
     val colorHex: String = "#38BDF8",
+    @ColumnInfo(defaultValue = "'ONE_WAY'")
+    val arrowMode: String = LinkArrowMode.ONE_WAY.storageKey,
 )

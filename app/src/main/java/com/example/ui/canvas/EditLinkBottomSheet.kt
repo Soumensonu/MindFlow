@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,12 +44,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.LinkArrowMode
 import com.example.data.local.LinkLineStyle
 import com.example.data.local.NodeLinkEntity
 import com.example.domain.layout.NodePalette
@@ -65,7 +71,9 @@ fun EditLinkBottomSheet(
 
     var label by remember(link.id) { mutableStateOf(link.label) }
     var style by remember(link.id) { mutableStateOf(LinkLineStyle.fromKey(link.lineStyle)) }
+    var arrowMode by remember(link.id) { mutableStateOf(LinkArrowMode.fromKey(link.arrowMode)) }
     var colorHex by remember(link.id) { mutableStateOf(link.colorHex) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -75,6 +83,7 @@ fun EditLinkBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -161,6 +170,92 @@ fun EditLinkBottomSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
+                    text = stringResource(R.string.sheet_link_arrow_mode),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val activeColor = NodePalette.parseColor(colorHex, Color(0xFF38BDF8))
+                    LinkArrowMode.entries.forEach { mode ->
+                        val selected = mode == arrowMode
+                        val labelRes = when (mode) {
+                            LinkArrowMode.ONE_WAY -> R.string.link_arrow_one_way
+                            LinkArrowMode.TWO_WAY -> R.string.link_arrow_two_way
+                            LinkArrowMode.NONE -> R.string.link_arrow_none
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else extras.subtleBorder,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { arrowMode = mode }
+                                .testTag("link_arrow_${mode.storageKey.lowercase()}"),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+                            ) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(12.dp),
+                                ) {
+                                    val midY = size.height / 2f
+                                    val startX = 6f
+                                    val endX = size.width - 6f
+                                    drawLine(
+                                        color = activeColor,
+                                        start = Offset(startX, midY),
+                                        end = Offset(endX, midY),
+                                        strokeWidth = 2.5.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                    )
+                                    val head = 5.dp.toPx()
+                                    if (mode == LinkArrowMode.ONE_WAY || mode == LinkArrowMode.TWO_WAY) {
+                                        val rightHead = Path().apply {
+                                            moveTo(endX + 2f, midY)
+                                            lineTo(endX - head, midY - head * 0.7f)
+                                            lineTo(endX - head, midY + head * 0.7f)
+                                            close()
+                                        }
+                                        drawPath(rightHead, color = activeColor)
+                                    }
+                                    if (mode == LinkArrowMode.TWO_WAY) {
+                                        val leftHead = Path().apply {
+                                            moveTo(startX - 2f, midY)
+                                            lineTo(startX + head, midY - head * 0.7f)
+                                            lineTo(startX + head, midY + head * 0.7f)
+                                            close()
+                                        }
+                                        drawPath(leftHead, color = activeColor)
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
                     text = stringResource(R.string.sheet_link_color),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -202,10 +297,7 @@ fun EditLinkBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButton(
-                    onClick = {
-                        onDelete()
-                        onDismiss()
-                    },
+                    onClick = { showDeleteConfirm = true },
                     modifier = Modifier.testTag("link_delete_button"),
                 ) {
                     Icon(
@@ -228,6 +320,7 @@ fun EditLinkBottomSheet(
                                 label = label.trim(),
                                 lineStyle = style.storageKey,
                                 colorHex = colorHex,
+                                arrowMode = arrowMode.storageKey,
                             )
                         )
                         onDismiss()
@@ -238,5 +331,37 @@ fun EditLinkBottomSheet(
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(stringResource(R.string.dialog_delete_link_title)) },
+            text = { Text(stringResource(R.string.dialog_delete_link_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.testTag("link_confirm_delete_button"),
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteConfirm = false },
+                    modifier = Modifier.testTag("link_cancel_delete_button"),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }

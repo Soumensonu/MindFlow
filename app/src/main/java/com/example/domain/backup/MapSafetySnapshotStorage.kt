@@ -45,6 +45,7 @@ class MapSafetySnapshotStorage(context: Context) {
                 put("createdAtMs", System.currentTimeMillis())
                 put("reason", reason.take(80))
                 put("layoutType", snapshot.layoutType)
+                put("connectorStyle", snapshot.connectorStyle)
 
                 put("nodes", JSONArray().apply {
                     snapshot.nodes.forEach { n ->
@@ -99,6 +100,7 @@ class MapSafetySnapshotStorage(context: Context) {
                             put("label", l.label)
                             put("lineStyle", l.lineStyle)
                             put("colorHex", l.colorHex)
+                            put("arrowMode", l.arrowMode)
                         })
                     }
                 })
@@ -214,6 +216,7 @@ class MapSafetySnapshotStorage(context: Context) {
                         label = l.optString("label", ""),
                         lineStyle = l.optString("lineStyle", "DASHED"),
                         colorHex = l.optString("colorHex", "#38BDF8"),
+                        arrowMode = l.optString("arrowMode", "ONE_WAY").ifBlank { "ONE_WAY" },
                     )
                 )
             }
@@ -241,6 +244,7 @@ class MapSafetySnapshotStorage(context: Context) {
                 checklistItems = checklists,
                 links = links,
                 groups = groups,
+                connectorStyle = obj.optString("connectorStyle", "CURVED").ifBlank { "CURVED" },
             )
         } catch (_: Exception) {
             null

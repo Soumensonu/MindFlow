@@ -22,7 +22,9 @@
 -keep class com.example.data.preferences.AppLanguage { *; }
 -keep class com.example.domain.layout.MapLayoutType { *; }
 -keep class com.example.data.local.NodeShape { *; }
+-keep class com.example.data.local.ConnectorStyle { *; }
 -keep class com.example.data.local.LinkLineStyle { *; }
+-keep class com.example.data.local.LinkArrowMode { *; }
 -keep class com.example.data.local.FolderIcon { *; }
 -keep class com.example.data.local.NodePriority { *; }
 

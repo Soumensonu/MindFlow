@@ -1,6 +1,7 @@
 package com.example.ui.canvas
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,16 +46,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.NodeShape
 import com.example.domain.layout.NodePalette
+import com.example.domain.layout.NodeShapeGeometry
 import com.example.ui.theme.MindFlowTheme
 
 @Composable
@@ -447,63 +455,137 @@ fun ShapePickerBottomSheet(
             )
             Spacer(modifier = Modifier.height(16.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val options = listOf(
-                    Triple(NodeShape.ROUNDED, stringResource(R.string.shape_rounded), RoundedCornerShape(14.dp)),
-                    Triple(NodeShape.PILL, stringResource(R.string.shape_pill), CircleShape),
-                    Triple(NodeShape.RECTANGLE, stringResource(R.string.shape_rectangle), RoundedCornerShape(4.dp)),
-                )
+            val rows = listOf(
+                listOf(
+                    NodeShape.ROUNDED to stringResource(R.string.shape_rounded),
+                    NodeShape.PILL to stringResource(R.string.shape_pill),
+                    NodeShape.RECTANGLE to stringResource(R.string.shape_rectangle),
+                ),
+                listOf(
+                    NodeShape.UNDERLINE_LEAF to stringResource(R.string.shape_underline_leaf),
+                    NodeShape.CIRCLE to stringResource(R.string.shape_circle),
+                    NodeShape.HEXAGON to stringResource(R.string.shape_hexagon),
+                ),
+            )
 
-                options.forEach { (shapeEnum, label, previewShape) ->
-                    val isSelected = shapeEnum == currentShape
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(
-                            width = if (isSelected) 2.dp else 1.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else extras.subtleBorder,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable {
-                                onSelectShape(shapeEnum)
-                                onDismiss()
-                            }
-                            .testTag("shape_option_${shapeEnum.storageKey.lowercase()}"),
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                rows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(vertical = 16.dp, horizontal = 8.dp),
-                        ) {
-                            Box(
+                        rowItems.forEach { (shapeEnum, label) ->
+                            val isSelected = shapeEnum == currentShape
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else extras.subtleBorder,
+                                ),
                                 modifier = Modifier
-                                    .width(64.dp)
-                                    .height(34.dp)
-                                    .clip(previewShape)
-                                    .background(accent),
-                                contentAlignment = Alignment.Center,
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        onSelectShape(shapeEnum)
+                                        onDismiss()
+                                    }
+                                    .testTag("shape_option_${shapeEnum.storageKey.lowercase()}"),
                             ) {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = accentText,
-                                        modifier = Modifier.size(18.dp),
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(vertical = 14.dp, horizontal = 6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(64.dp)
+                                            .height(38.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        val leafBarPlaceholder = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.25f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+                                        }
+                                        Canvas(modifier = Modifier.matchParentSize()) {
+                                            val w = size.width
+                                            val h = size.height
+                                            when (shapeEnum) {
+                                                NodeShape.ROUNDED -> drawRoundRect(
+                                                    color = accent,
+                                                    topLeft = Offset(2f, 2f),
+                                                    size = Size(w - 4f, h - 4f),
+                                                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
+                                                )
+                                                NodeShape.PILL -> drawRoundRect(
+                                                    color = accent,
+                                                    topLeft = Offset(2f, 2f),
+                                                    size = Size(w - 4f, h - 4f),
+                                                    cornerRadius = CornerRadius(h / 2f, h / 2f),
+                                                )
+                                                NodeShape.RECTANGLE -> drawRoundRect(
+                                                    color = accent,
+                                                    topLeft = Offset(2f, 2f),
+                                                    size = Size(w - 4f, h - 4f),
+                                                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                                                )
+                                                NodeShape.UNDERLINE_LEAF -> {
+                                                    val barY = h * 0.78f
+                                                    drawRoundRect(
+                                                        color = leafBarPlaceholder,
+                                                        topLeft = Offset(w * 0.16f, h * 0.34f),
+                                                        size = Size(w * 0.68f, h * 0.22f),
+                                                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                                                    )
+                                                    drawRoundRect(
+                                                        color = accent,
+                                                        topLeft = Offset(4f, barY),
+                                                        size = Size(w - 8f, 4.dp.toPx()),
+                                                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                                                    )
+                                                }
+                                                NodeShape.CIRCLE -> {
+                                                    val r = minOf(w, h) * 0.46f
+                                                    drawCircle(
+                                                        color = accent,
+                                                        radius = r,
+                                                        center = Offset(w / 2f, h / 2f),
+                                                    )
+                                                }
+                                                NodeShape.HEXAGON -> {
+                                                    val pts = NodeShapeGeometry.hexagonPoints(2f, 2f, w - 4f, h - 4f)
+                                                    val hex = Path().apply {
+                                                        pts.forEachIndexed { idx, p ->
+                                                            if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                                                        }
+                                                        close()
+                                                    }
+                                                    drawPath(hex, color = accent)
+                                                }
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = if (shapeEnum == NodeShape.UNDERLINE_LEAF) accent else accentText,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }

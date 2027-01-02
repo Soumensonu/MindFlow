@@ -28,6 +28,8 @@ data class MindMapEntity(
     val handDrawnStyle: Boolean = false,
     @ColumnInfo(defaultValue = "0")
     val animatedConnectors: Boolean = false,
+    @ColumnInfo(defaultValue = "'CURVED'")
+    val connectorStyle: String = ConnectorStyle.CURVED.storageKey,
 ) {
     companion object {
         const val DEFAULT_LAYOUT_TREE_RIGHT = "TREE_RIGHT"

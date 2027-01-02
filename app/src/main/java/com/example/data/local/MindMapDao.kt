@@ -70,4 +70,7 @@ interface MindMapDao {
 
     @Query("UPDATE mind_maps SET animatedConnectors = :enabled, updatedAt = :updatedAt WHERE id = :mapId")
     suspend fun updateAnimatedConnectors(mapId: Long, enabled: Boolean, updatedAt: Long)
+
+    @Query("UPDATE mind_maps SET connectorStyle = :connectorStyle, updatedAt = :updatedAt WHERE id = :mapId")
+    suspend fun updateConnectorStyle(mapId: Long, connectorStyle: String, updatedAt: Long)
 }
