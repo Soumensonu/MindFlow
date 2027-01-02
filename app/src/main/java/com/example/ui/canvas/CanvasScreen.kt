@@ -779,10 +779,10 @@ fun CanvasScreen(
                 .navigationBarsPadding()
                 .padding(start = 16.dp, bottom = 24.dp, end = 84.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = extras.toolbarSurface.copy(alpha = 0.80f),
-                border = BorderStroke(1.dp, extras.subtleBorder.copy(alpha = 0.7f)),
+            com.example.ui.theme.GlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                borderWidth = 0.75.dp,
+                elevation = 6.dp,
             ) {
                 Text(
                     text = stringResource(
@@ -837,37 +837,44 @@ fun CanvasScreen(
                     },
                 )
                 if (uiState.allNodes.any { it.isCollapsed }) {
-                    SmallFloatingActionButton(
-                        onClick = viewModel::expandAllAndFit,
+                    com.example.ui.theme.GlassSurface(
                         shape = CircleShape,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f),
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                        strong = true,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        borderWidth = 0.75.dp,
+                        elevation = if (extras.isDark) 12.dp else 6.dp,
                         modifier = Modifier
                             .size(48.dp)
+                            .clickable(onClick = viewModel::expandAllAndFit)
                             .testTag("full_view_fab"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.OpenInFull,
                             contentDescription = stringResource(R.string.action_full_view),
-                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .align(Alignment.Center),
                         )
                     }
                 }
-                SmallFloatingActionButton(
-                    onClick = { fitVisibleMap(uiState.visibleNodes, animated = true) },
+                com.example.ui.theme.GlassSurface(
                     shape = CircleShape,
-                    containerColor = extras.toolbarSurface.copy(alpha = 0.94f),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                    strong = true,
+                    borderWidth = 0.75.dp,
+                    elevation = if (extras.isDark) 12.dp else 6.dp,
                     modifier = Modifier
                         .size(48.dp)
+                        .clickable { fitVisibleMap(uiState.visibleNodes, animated = true) }
                         .testTag("fit_screen_fab"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.CenterFocusStrong,
                         contentDescription = stringResource(R.string.action_fit_screen),
-                        modifier = Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .size(21.dp)
+                            .align(Alignment.Center),
                     )
                 }
             }
@@ -1407,11 +1414,11 @@ private fun CanvasPrimaryTopBar(
 ) {
     val extras = MindFlowTheme.extras
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = extras.toolbarSurface.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, extras.subtleBorder),
-        shadowElevation = 6.dp,
+    com.example.ui.theme.GlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        strong = true,
+        borderWidth = 0.75.dp,
+        elevation = if (extras.isDark) 14.dp else 8.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -1590,11 +1597,11 @@ private fun CanvasUtilityBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = extras.toolbarSurface.copy(alpha = 0.90f),
-            border = BorderStroke(1.dp, extras.subtleBorder),
-            shadowElevation = 4.dp,
+        com.example.ui.theme.GlassSurface(
+            shape = RoundedCornerShape(18.dp),
+            strong = true,
+            borderWidth = 0.75.dp,
+            elevation = if (extras.isDark) 10.dp else 6.dp,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
@@ -1685,11 +1692,11 @@ private fun CanvasUtilityBar(
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = extras.toolbarSurface.copy(alpha = 0.90f),
-            border = BorderStroke(1.dp, extras.subtleBorder),
-            shadowElevation = 4.dp,
+        com.example.ui.theme.GlassSurface(
+            shape = RoundedCornerShape(18.dp),
+            strong = true,
+            borderWidth = 0.75.dp,
+            elevation = if (extras.isDark) 10.dp else 6.dp,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -2091,11 +2098,12 @@ private fun InMapSearchBar(
 
 @Composable
 private fun LinkModeBanner(onCancel: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
-        shadowElevation = 8.dp,
+    com.example.ui.theme.GlassSurface(
+        shape = RoundedCornerShape(20.dp),
+        strong = true,
+        accentColor = MaterialTheme.colorScheme.secondary,
+        borderWidth = 1.dp,
+        elevation = 10.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("link_mode_banner"),
@@ -2142,11 +2150,12 @@ private fun MultiSelectTopBar(
 ) {
     val extras = MindFlowTheme.extras
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = extras.toolbarSurface.copy(alpha = 0.96f),
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-        shadowElevation = 8.dp,
+    com.example.ui.theme.GlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        strong = true,
+        accentColor = MaterialTheme.colorScheme.primary,
+        borderWidth = 1.dp,
+        elevation = 12.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("multiselect_top_bar"),

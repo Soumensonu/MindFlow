@@ -119,7 +119,19 @@ import com.example.domain.backup.BackupRestoreMode
 import com.example.domain.backup.MindFlowBackupManager
 import com.example.domain.backup.MindFlowSyncEngine
 import com.example.domain.layout.MapLayoutType
+import androidx.compose.ui.text.font.FontWeight
 import com.example.ui.security.SetupPinDialog
+import com.example.ui.theme.GlassAmber
+import com.example.ui.theme.GlassAmberLight
+import com.example.ui.theme.GlassBlue
+import com.example.ui.theme.GlassBlueLight
+import com.example.ui.theme.GlassEmerald
+import com.example.ui.theme.GlassEmeraldLight
+import com.example.ui.theme.GlassSlate
+import com.example.ui.theme.GlassSlateLight
+import com.example.ui.theme.GlassTeal
+import com.example.ui.theme.GlassTealLight
+import com.example.ui.theme.GlassViolet
 import com.example.ui.theme.MindFlowTheme
 import com.example.widget.MindFlowWidgetProvider
 import kotlinx.coroutines.Dispatchers
@@ -324,16 +336,16 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(pageScroll)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (page) {
                     SettingsPage.HUB -> {
                         Text(
                             text = stringResource(R.string.settings_title),
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(horizontal = 2.dp),
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                         )
 
                         GoogleAccountMiniHeaderCard(
@@ -348,13 +360,13 @@ fun SettingsScreen(
                             onClick = { activePage = SettingsPage.ACCOUNT_SYNC },
                         )
 
-                        // Distinct tasteful accent hues with Light/Dark contrast parity
-                        val accountTint = if (extras.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
-                        val appearanceTint = if (extras.isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
-                        val languageTint = if (extras.isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)
-                        val aiTint = if (extras.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
-                        val dataTint = if (extras.isDark) Color(0xFF34D399) else Color(0xFF059669)
-                        val aboutTint = if (extras.isDark) Color(0xFF94A3B8) else Color(0xFF475569)
+                        // Semantic glowing glass icon well tints with Light/Dark parity
+                        val accountTint = if (extras.isDark) GlassBlue else GlassBlueLight
+                        val appearanceTint = if (extras.isDark) GlassViolet else Color(0xFF7C3AED)
+                        val languageTint = if (extras.isDark) GlassTeal else GlassTealLight
+                        val aiTint = if (extras.isDark) GlassAmber else GlassAmberLight
+                        val dataTint = if (extras.isDark) GlassEmerald else GlassEmeraldLight
+                        val aboutTint = if (extras.isDark) GlassSlate else GlassSlateLight
 
                         ElevatedSettingsHubCard(
                             icon = Icons.Outlined.CloudSync,

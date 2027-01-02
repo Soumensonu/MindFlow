@@ -48,10 +48,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.theme.GlassSpecs
+import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.MindFlowTheme
 
 /**
- * Compact 3D floating top header shown while Interactive Explore Mode is active.
+ * Compact frosted glass floating top header shown while Interactive Explore Mode is active.
  */
 @Composable
 fun ExploreModeTopBanner(
@@ -60,31 +62,20 @@ fun ExploreModeTopBanner(
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extras = MindFlowTheme.extras
-    val isDark = extras.isDark
-    val shape = RoundedCornerShape(20.dp)
-    val rimBrush = Brush.verticalGradient(
-        colors = if (isDark) {
-            listOf(Color.White.copy(alpha = 0.22f), extras.subtleBorder.copy(alpha = 0.72f))
-        } else {
-            listOf(Color.White, Color(0xFFD0DBF0))
-        },
-    )
+    val isDark = MindFlowTheme.extras.isDark
+    val shape = RoundedCornerShape(22.dp)
     val progress = if (totalCount > 0) revealedCount.toFloat() / totalCount.toFloat() else 0f
 
-    Surface(
+    GlassSurface(
         shape = shape,
-        color = extras.toolbarSurface.copy(alpha = 0.94f),
+        strong = true,
+        accentColor = MaterialTheme.colorScheme.primary,
+        borderWidth = GlassSpecs.RimWidthStrong,
+        elevation = if (isDark) 16.dp else 10.dp,
         modifier = modifier
             .statusBarsPadding()
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .fillMaxWidth()
-            .shadow(
-                elevation = if (isDark) 14.dp else 9.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.5f else 0.14f),
-            )
-            .border(width = 1.dp, brush = rimBrush, shape = shape)
             .testTag("explore_top_banner"),
     ) {
         Column(
@@ -176,45 +167,20 @@ fun ExploreModeBottomHud(
 ) {
     val extras = MindFlowTheme.extras
     val isDark = extras.isDark
-    val shape = RoundedCornerShape(26.dp)
-    val containerBrush = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(Color(0xF5252B3E), Color(0xF5171C29)),
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(Color(0xFCFFFFFF), Color(0xFCF2F5FC)),
-        )
-    }
-    val rimBrush = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.22f),
-                extras.subtleBorder.copy(alpha = 0.75f),
-                Color.Black.copy(alpha = 0.28f),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(Color.White, Color(0xFFD8E0F0), Color(0xFFC5D0E8)),
-        )
-    }
+    val shape = RoundedCornerShape(28.dp)
 
     Box(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 14.dp)
-            .shadow(
-                elevation = if (isDark) 20.dp else 14.dp,
-                shape = shape,
-                ambientColor = if (isDark) Color.Black else Color(0xFF334155),
-                spotColor = if (isDark) Color.Black else Color(0xFF1E3A8A).copy(alpha = 0.25f),
-            )
-            .clip(shape)
-            .background(containerBrush)
-            .border(width = 1.dp, brush = rimBrush, shape = shape)
-            .testTag("explore_bottom_hud"),
+            .padding(horizontal = 12.dp, vertical = 14.dp),
     ) {
+        GlassSurface(
+            shape = shape,
+            strong = true,
+            borderWidth = GlassSpecs.RimWidthStrong,
+            elevation = if (isDark) 22.dp else 14.dp,
+            modifier = Modifier.testTag("explore_bottom_hud"),
+        ) {
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
@@ -303,6 +269,7 @@ fun ExploreModeBottomHud(
                     )
                 }
             }
+        }
         }
     }
 }

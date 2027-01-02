@@ -83,21 +83,17 @@ fun FolderFilterChipRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(
+        com.example.ui.theme.GlassFilterPill(
+            label = "${stringResource(R.string.folder_all)} ($totalMapCount)",
             selected = selectedFilter is FolderFilter.All,
             onClick = { onSelectFilter(FolderFilter.All) },
-            label = {
-                Text("${stringResource(R.string.folder_all)} ($totalMapCount)")
-            },
-            modifier = Modifier.testTag("folder_chip_all"),
+            testTag = "folder_chip_all",
         )
-        FilterChip(
+        com.example.ui.theme.GlassFilterPill(
+            label = "${stringResource(R.string.folder_unfiled)} ($unfiledMapCount)",
             selected = selectedFilter is FolderFilter.Unfiled,
             onClick = { onSelectFilter(FolderFilter.Unfiled) },
-            label = {
-                Text("${stringResource(R.string.folder_unfiled)} ($unfiledMapCount)")
-            },
-            modifier = Modifier.testTag("folder_chip_unfiled"),
+            testTag = "folder_chip_unfiled",
         )
 
         folders.forEach { folder ->
@@ -108,30 +104,32 @@ fun FolderFilterChipRow(
             val count = folderMapCounts[folder.id] ?: 0
 
             Box {
-                FilterChip(
+                com.example.ui.theme.GlassFilterPill(
+                    label = "${folder.name} ($count)",
                     selected = selected,
+                    accentColor = folderColor,
                     onClick = { onSelectFilter(FolderFilter.Folder(folder.id)) },
-                    leadingIcon = {
+                    leadingContent = {
                         Icon(
                             imageVector = folderIcon,
                             contentDescription = null,
                             tint = folderColor,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                     },
-                    trailingIcon = if (selected) {
+                    trailingContent = if (selected) {
                         {
                             Icon(
                                 imageVector = Icons.Outlined.MoreHoriz,
                                 contentDescription = stringResource(R.string.folder_options_cd),
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier
                                     .size(18.dp)
                                     .clickable { menuOpen = true },
                             )
                         }
                     } else null,
-                    label = { Text("${folder.name} ($count)") },
-                    modifier = Modifier.testTag("folder_chip_${folder.id}"),
+                    testTag = "folder_chip_${folder.id}",
                 )
                 DropdownMenu(
                     expanded = menuOpen,
@@ -168,24 +166,26 @@ fun FolderFilterChipRow(
             }
         }
 
-        // "+" quick folder creation button
+        // "+" quick folder creation glass button
         IconButton(
             onClick = onCreateFolderClick,
             modifier = Modifier.testTag("create_folder_button"),
         ) {
-            Surface(
+            com.example.ui.theme.GlassSurface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(32.dp),
+                accentColor = MaterialTheme.colorScheme.primary,
+                borderWidth = 0.75.dp,
+                elevation = 4.dp,
+                modifier = Modifier.size(34.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = stringResource(R.string.folder_new),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = stringResource(R.string.folder_new),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .align(Alignment.Center),
+                )
             }
         }
     }

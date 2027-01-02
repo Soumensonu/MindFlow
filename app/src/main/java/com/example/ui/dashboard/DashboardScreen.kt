@@ -94,6 +94,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -121,8 +130,19 @@ import com.example.ui.canvas.MultimodalSourceMode
 import com.example.ui.importexport.XMindImportPreviewDialog
 import com.example.ui.importexport.readAndParseXMindUri
 import com.example.ui.importexport.toLocalizedMessage
+import com.example.domain.layout.MapLayoutType
 import com.example.ui.settings.SettingsScreen
+import com.example.ui.settings.buildAccountInitials
+import com.example.ui.settings.loadGoogleAccountAvatarBitmap
+import com.example.ui.theme.GlassCapsuleFab
+import com.example.ui.theme.GlassCard
+import com.example.ui.theme.GlassIconWell
+import com.example.ui.theme.GlassSearchBar
+import com.example.ui.theme.GlassSpecs
+import com.example.ui.theme.GlassSurface
+import com.example.ui.theme.GlowingAiPillButton
 import com.example.ui.theme.MindFlowTheme
+import com.example.ui.theme.spatialAmbientBackdrop
 import com.example.ui.viewmodel.DashboardTab
 import com.example.ui.viewmodel.DashboardViewModel
 import com.example.ui.viewmodel.GlobalNodeSearchResult
@@ -151,10 +171,21 @@ fun DashboardScreen(
     onOpenAiImport: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val account by driveBackupConfigStorage.accountFlow.collectAsStateWithLifecycle()
     val extras = MindFlowTheme.extras
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+
+    var avatarBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(account.photoUrl) {
+        val url = account.photoUrl.trim()
+        avatarBitmap = if (url.startsWith("https://")) {
+            loadGoogleAccountAvatarBitmap(url)
+        } else {
+            null
+        }
+    }
 
     var showNewMapDialog by remember { mutableStateOf(false) }
     var showAiGenerateDialog by remember { mutableStateOf(false) }
@@ -206,26 +237,34 @@ fun DashboardScreen(
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier
+            .fillMaxSize()
+            .spatialAmbientBackdrop(),
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        MindFlowBrandMark(modifier = Modifier.size(32.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                },
+            if (uiState.selectedTab == DashboardTab.MY_MAPS) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            MindFlowBrandMark(modifier = Modifier.size(34.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
                 actions = {
                     Box {
                         IconButton(
@@ -298,34 +337,13 @@ fun DashboardScreen(
                             )
                         }
                     }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                        modifier = Modifier
-                            .padding(end = 2.dp)
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = { showAiGenerateDialog = true })
-                            .testTag("dashboard_ai_import_button"),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = stringResource(R.string.action_ai_import_hub),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = stringResource(R.string.action_ai_import_hub),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    }
+                    GlowingAiPillButton(
+                        label = stringResource(R.string.action_ai_import_hub),
+                        icon = Icons.Outlined.AutoAwesome,
+                        onClick = { showAiGenerateDialog = true },
+                        testTag = "dashboard_ai_import_button",
+                        modifier = Modifier.padding(end = 2.dp),
+                    )
                     IconButton(
                         onClick = viewModel::onToggleTheme,
                         modifier = Modifier.testTag("theme_toggle_button"),
@@ -336,8 +354,47 @@ fun DashboardScreen(
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
+                    if (account.isSignedIn) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .minimumInteractiveComponentSize()
+                                .clickable { viewModel.onSelectTab(DashboardTab.SETTINGS) }
+                                .testTag("dashboard_avatar_button"),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f))
+                                    .border(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                        shape = CircleShape,
+                                    ),
+                            ) {
+                                if (avatarBitmap != null) {
+                                    Image(
+                                        bitmap = avatarBitmap!!.asImageBitmap(),
+                                        contentDescription = stringResource(R.string.google_account_avatar_cd),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Text(
+                                        text = buildAccountInitials(account.displayName, account.email),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 },
             )
+            }
         },
         bottomBar = {
             Floating3DBottomBar(
@@ -347,24 +404,11 @@ fun DashboardScreen(
         },
         floatingActionButton = {
             if (uiState.selectedTab == DashboardTab.MY_MAPS) {
-                ExtendedFloatingActionButton(
+                GlassCapsuleFab(
+                    label = stringResource(R.string.dashboard_new_map),
+                    icon = Icons.Rounded.Add,
                     onClick = { showNewMapDialog = true },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.dashboard_new_map),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.testTag("new_map_fab"),
+                    testTag = "new_map_fab",
                 )
             }
         },
@@ -411,50 +455,15 @@ fun DashboardScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Search Bar
-            OutlinedTextField(
-                value = uiState.searchQuery,
-                onValueChange = viewModel::onSearchQueryChanged,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.dashboard_search_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { viewModel.onSearchQueryChanged("") },
-                            modifier = Modifier.testTag("clear_search_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = stringResource(R.string.action_clear_search),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = extras.subtleBorder,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .testTag("dashboard_search_input"),
+            // Command-style Frosted Glass Search Bar
+            GlassSearchBar(
+                query = uiState.searchQuery,
+                onQueryChange = viewModel::onSearchQueryChanged,
+                placeholder = stringResource(R.string.dashboard_search_placeholder),
+                clearContentDescription = stringResource(R.string.action_clear_search),
+                testTag = "dashboard_search_input",
+                clearTestTag = "clear_search_button",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
 
             // Folder Filter Chip Row
@@ -498,84 +507,133 @@ fun DashboardScreen(
 
                 else -> {
                     val isSearching = uiState.searchQuery.trim().isNotEmpty()
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 164.dp),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 10.dp,
-                            bottom = 104.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("maps_grid"),
-                    ) {
-                        if (isSearching && uiState.nodeSearchResults.isNotEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                SectionHeader(
-                                    text = stringResource(
-                                        R.string.dashboard_matching_nodes_section,
-                                        uiState.nodeSearchResults.size,
-                                    ),
-                                )
-                            }
-                            items(
-                                items = uiState.nodeSearchResults,
-                                key = { "node_match_${it.node.id}" },
-                                span = { GridItemSpan(maxLineSpan) },
-                            ) { result ->
-                                GlobalNodeSearchCard(
-                                    result = result,
-                                    query = uiState.searchQuery.trim(),
-                                    onClick = { onOpenMapNode(result.map.id, result.node.id) },
-                                )
-                            }
-                        }
+                    val heroMap = if (!isSearching) {
+                        uiState.pinnedMaps.firstOrNull() ?: uiState.otherMaps.firstOrNull()
+                    } else {
+                        null
+                    }
+                    val remainingPinned = if (heroMap != null && uiState.pinnedMaps.firstOrNull()?.map?.id == heroMap.map.id) {
+                        uiState.pinnedMaps.drop(1)
+                    } else {
+                        uiState.pinnedMaps
+                    }
+                    val remainingOther = if (heroMap != null && uiState.pinnedMaps.isEmpty() && uiState.otherMaps.firstOrNull()?.map?.id == heroMap.map.id) {
+                        uiState.otherMaps.drop(1)
+                    } else {
+                        uiState.otherMaps
+                    }
 
-                        if (uiState.pinnedMaps.isNotEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                SectionHeader(text = stringResource(R.string.dashboard_pinned_section))
-                            }
-                            items(
-                                items = uiState.pinnedMaps,
-                                key = { "pinned_${it.map.id}" },
-                            ) { summary ->
-                                MindMapCard(
-                                    summary = summary,
-                                    onClick = { onOpenMap(summary.map.id) },
-                                    onRename = { mapToRename = summary.map },
-                                    onTogglePin = { viewModel.onTogglePin(summary.map) },
-                                    onMoveToFolder = { mapToMove = summary.map },
-                                    onDuplicate = { viewModel.onDuplicateMap(summary.map.id) },
-                                    onDelete = { mapToDelete = summary.map },
-                                )
-                            }
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val gridColumns = if (maxWidth >= 600.dp) {
+                            GridCells.Adaptive(minSize = 188.dp)
+                        } else {
+                            GridCells.Fixed(2)
                         }
-
-                        if (uiState.otherMaps.isNotEmpty()) {
-                            if (uiState.pinnedMaps.isNotEmpty()) {
+                        LazyVerticalGrid(
+                            columns = gridColumns,
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 10.dp,
+                                bottom = 112.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("maps_grid"),
+                        ) {
+                            if (isSearching && uiState.nodeSearchResults.isNotEmpty()) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     SectionHeader(
-                                        text = stringResource(R.string.dashboard_all_section),
-                                        modifier = Modifier.padding(top = 6.dp),
+                                        text = stringResource(
+                                            R.string.dashboard_matching_nodes_section,
+                                            uiState.nodeSearchResults.size,
+                                        ),
+                                    )
+                                }
+                                items(
+                                    items = uiState.nodeSearchResults,
+                                    key = { "node_match_${it.node.id}" },
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) { result ->
+                                    GlobalNodeSearchCard(
+                                        result = result,
+                                        query = uiState.searchQuery.trim(),
+                                        onClick = { onOpenMapNode(result.map.id, result.node.id) },
                                     )
                                 }
                             }
-                            items(
-                                items = uiState.otherMaps,
-                                key = { "map_${it.map.id}" },
-                            ) { summary ->
-                                MindMapCard(
-                                    summary = summary,
-                                    onClick = { onOpenMap(summary.map.id) },
-                                    onRename = { mapToRename = summary.map },
-                                    onTogglePin = { viewModel.onTogglePin(summary.map) },
-                                    onMoveToFolder = { mapToMove = summary.map },
-                                    onDuplicate = { viewModel.onDuplicateMap(summary.map.id) },
-                                    onDelete = { mapToDelete = summary.map },
-                                )
+
+                            // Bento Hero Card for most recent / pinned map
+                            if (heroMap != null) {
+                                item(
+                                    key = "hero_${heroMap.map.id}",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (heroMap.map.isPinned) {
+                                            SectionHeader(text = stringResource(R.string.dashboard_pinned_section))
+                                        }
+                                        MindMapCard(
+                                            summary = heroMap,
+                                            isHero = true,
+                                            onClick = { onOpenMap(heroMap.map.id) },
+                                            onRename = { mapToRename = heroMap.map },
+                                            onTogglePin = { viewModel.onTogglePin(heroMap.map) },
+                                            onMoveToFolder = { mapToMove = heroMap.map },
+                                            onDuplicate = { viewModel.onDuplicateMap(heroMap.map.id) },
+                                            onDelete = { mapToDelete = heroMap.map },
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (remainingPinned.isNotEmpty()) {
+                                if (heroMap == null) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        SectionHeader(text = stringResource(R.string.dashboard_pinned_section))
+                                    }
+                                }
+                                items(
+                                    items = remainingPinned,
+                                    key = { "pinned_${it.map.id}" },
+                                ) { summary ->
+                                    MindMapCard(
+                                        summary = summary,
+                                        onClick = { onOpenMap(summary.map.id) },
+                                        onRename = { mapToRename = summary.map },
+                                        onTogglePin = { viewModel.onTogglePin(summary.map) },
+                                        onMoveToFolder = { mapToMove = summary.map },
+                                        onDuplicate = { viewModel.onDuplicateMap(summary.map.id) },
+                                        onDelete = { mapToDelete = summary.map },
+                                    )
+                                }
+                            }
+
+                            if (remainingOther.isNotEmpty()) {
+                                if (heroMap != null || remainingPinned.isNotEmpty()) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        SectionHeader(
+                                            text = stringResource(R.string.dashboard_all_section),
+                                            modifier = Modifier.padding(top = 4.dp),
+                                        )
+                                    }
+                                }
+                                items(
+                                    items = remainingOther,
+                                    key = { "map_${it.map.id}" },
+                                ) { summary ->
+                                    MindMapCard(
+                                        summary = summary,
+                                        onClick = { onOpenMap(summary.map.id) },
+                                        onRename = { mapToRename = summary.map },
+                                        onTogglePin = { viewModel.onTogglePin(summary.map) },
+                                        onMoveToFolder = { mapToMove = summary.map },
+                                        onDuplicate = { viewModel.onDuplicateMap(summary.map.id) },
+                                        onDelete = { mapToDelete = summary.map },
+                                    )
+                                }
                             }
                         }
                     }
@@ -837,23 +895,31 @@ private fun MindMapCard(
     onMoveToFolder: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    isHero: Boolean = false,
 ) {
     val extras = MindFlowTheme.extras
+    val layoutLabel = remember(summary.map.layoutType) {
+        MapLayoutType.fromKey(summary.map.layoutType).label
+    }
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (extras.isDark) Color.White.copy(alpha = 0.09f) else extras.subtleBorder,
-        ),
-        shadowElevation = if (extras.isDark) 6.dp else 4.dp,
-        tonalElevation = if (extras.isDark) 2.dp else 1.dp,
+    val cardShape = if (isHero) GlassSpecs.HeroCardShape else GlassSpecs.CardShape
+    val previewHeight = if (isHero) 168.dp else 112.dp
+    val accent = if (isHero || summary.map.isPinned) MaterialTheme.colorScheme.primary else null
+
+    GlassCard(
+        onClick = onClick,
+        shape = cardShape,
+        strong = isHero,
+        accentColor = if (isHero) MaterialTheme.colorScheme.primary else null,
+        borderWidth = if (isHero) GlassSpecs.RimWidthStrong else GlassSpecs.RimWidthThin,
+        elevation = if (extras.isDark) {
+            if (isHero) 18.dp else 10.dp
+        } else {
+            if (isHero) 12.dp else 6.dp
+        },
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
             .testTag("map_card_${summary.map.id}"),
     ) {
         Column {
@@ -861,9 +927,14 @@ private fun MindMapCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(116.dp)
+                    .height(previewHeight)
                     .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-                    .clip(RoundedCornerShape(14.dp)),
+                    .clip(RoundedCornerShape(if (isHero) 18.dp else 14.dp))
+                    .border(
+                        width = 0.75.dp,
+                        color = if (extras.isDark) Color.White.copy(alpha = 0.08f) else extras.subtleBorder.copy(alpha = 0.8f),
+                        shape = RoundedCornerShape(if (isHero) 18.dp else 14.dp),
+                    ),
             ) {
                 MiniMapPreviewCanvas(
                     nodes = summary.previewNodes,
@@ -871,9 +942,12 @@ private fun MindMapCard(
                 )
 
                 if (summary.map.isPinned) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                    GlassSurface(
                         shape = CircleShape,
+                        strong = true,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        borderWidth = 0.75.dp,
+                        elevation = 4.dp,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(8.dp),
@@ -881,12 +955,36 @@ private fun MindMapCard(
                         Icon(
                             imageVector = Icons.Rounded.PushPin,
                             contentDescription = stringResource(R.string.cd_pinned_badge),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .padding(6.dp)
-                                .size(14.dp),
+                                .size(13.dp),
                         )
                     }
+                }
+
+                // Subtle translucent layout pill in top-right of preview
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (extras.isDark) Color(0xAA0B0E14) else Color(0xD9FFFFFF),
+                        )
+                        .border(
+                            width = 0.75.dp,
+                            color = if (extras.isDark) Color.White.copy(alpha = 0.16f) else extras.subtleBorder,
+                            shape = CircleShape,
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = layoutLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = if (isHero) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
                 }
             }
 
@@ -894,14 +992,22 @@ private fun MindMapCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 2.dp, top = 6.dp),
+                    .padding(
+                        start = if (isHero) 16.dp else 12.dp,
+                        end = if (isHero) 6.dp else 2.dp,
+                        top = if (isHero) 8.dp else 6.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = summary.map.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = if (isHero) {
+                        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    } else {
+                        MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                    },
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = if (isHero) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -995,19 +1101,35 @@ private fun MindMapCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    .padding(
+                        start = if (isHero) 16.dp else 12.dp,
+                        end = if (isHero) 16.dp else 12.dp,
+                        bottom = if (isHero) 14.dp else 12.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            (accent ?: MaterialTheme.colorScheme.onSurfaceVariant).copy(
+                                alpha = if (extras.isDark) 0.14f else 0.10f,
+                            ),
+                        )
+                        .border(
+                            width = 0.5.dp,
+                            color = (accent ?: MaterialTheme.colorScheme.outline).copy(alpha = 0.28f),
+                            shape = CircleShape,
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     Text(
                         text = "${summary.nodeCount} ${if (summary.nodeCount == 1) "node" else "nodes"}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        color = if (accent != null && extras.isDark) Color(0xFFDBEAFE)
+                        else accent ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
                 Text(
@@ -1033,20 +1155,13 @@ private fun DashboardEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Surface(
+        GlassIconWell(
+            icon = Icons.Outlined.Hub,
+            tint = MaterialTheme.colorScheme.primary,
+            size = 76.dp,
+            iconSize = 34.dp,
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(72.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.Hub,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(34.dp),
-                )
-            }
-        }
+        )
         Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = title,
@@ -1066,13 +1181,38 @@ private fun DashboardEmptyState(
 
 @Composable
 private fun MindFlowBrandMark(modifier: Modifier = Modifier) {
+    val extras = MindFlowTheme.extras
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val tertiary = Color(0xFF10B981)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.primaryContainer),
+            .shadow(
+                elevation = if (extras.isDark) 10.dp else 4.dp,
+                shape = RoundedCornerShape(11.dp),
+                ambientColor = primary.copy(alpha = 0.45f),
+                spotColor = secondary.copy(alpha = 0.35f),
+            )
+            .clip(RoundedCornerShape(11.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = if (extras.isDark) {
+                        listOf(Color(0xFF1E2947), Color(0xFF121827))
+                    } else {
+                        listOf(Color(0xFFEFF4FF), Color(0xFFE0E7FF))
+                    },
+                ),
+            )
+            .border(
+                width = 0.75.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        primary.copy(alpha = if (extras.isDark) 0.55f else 0.35f),
+                        secondary.copy(alpha = if (extras.isDark) 0.22f else 0.16f),
+                    ),
+                ),
+                shape = RoundedCornerShape(11.dp),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(5.dp)) {
@@ -1131,15 +1271,14 @@ private fun GlobalNodeSearchCard(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, extras.subtleBorder),
+    GlassCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        borderWidth = GlassSpecs.RimWidthThin,
+        elevation = if (extras.isDark) 8.dp else 4.dp,
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
             .testTag("global_node_match_${result.node.id}"),
     ) {
         Row(
@@ -1149,20 +1288,13 @@ private fun GlobalNodeSearchCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(
+            GlassIconWell(
+                icon = Icons.Outlined.Hub,
+                tint = MaterialTheme.colorScheme.primary,
+                size = 38.dp,
+                iconSize = 18.dp,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
-                modifier = Modifier.size(36.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Hub,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp),

@@ -216,13 +216,13 @@ fun MindMapNodeCard(
 
     val borderStroke = when {
         isUnderlineLeaf || isHexagonNode -> null
-        isSearchHighlighted -> BorderStroke(3.5.dp, Color(0xFFFBBF24))
-        isLinkSource -> BorderStroke(3.dp, Color(0xFF38BDF8))
-        isSelected -> BorderStroke(3.dp, extras.selectionHalo)
+        isSearchHighlighted -> BorderStroke(3.dp, Color(0xFFFBBF24))
+        isLinkSource -> BorderStroke(2.5.dp, Color(0xFF38BDF8))
+        isSelected -> BorderStroke(2.25.dp, extras.selectionHalo)
         handDrawnStyle -> null
-        isRoot -> BorderStroke(1.5.dp, Color.White.copy(alpha = 0.28f))
-        node.isFloating -> BorderStroke(1.5.dp, Color.White.copy(alpha = 0.35f))
-        else -> BorderStroke(1.dp, Color.Black.copy(alpha = if (extras.isDark) 0.28f else 0.10f))
+        isRoot -> BorderStroke(1.dp, Color.White.copy(alpha = if (extras.isDark) 0.34f else 0.45f))
+        node.isFloating -> BorderStroke(1.dp, Color.White.copy(alpha = if (extras.isDark) 0.36f else 0.42f))
+        else -> BorderStroke(0.75.dp, Color.White.copy(alpha = if (extras.isDark) 0.22f else 0.30f))
     }
 
     val worldCenterX = worldPosition.x * densityValue
@@ -386,13 +386,29 @@ fun MindMapNodeCard(
             .then(shapeOutlineModifier)
             .testTag("node_card_${node.id}")
 
+        val glassSheenModifier = if (!isUnderlineLeaf && !isHexagonNode && !handDrawnStyle) {
+            Modifier.drawWithContent {
+                val topSheen = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (extras.isDark) 0.16f else 0.22f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = if (extras.isDark) 0.12f else 0.04f),
+                    ),
+                )
+                drawContent()
+                drawRect(brush = topSheen)
+            }
+        } else {
+            Modifier
+        }
+
         val progressBarModifier = if (progress.hasAnyProgress && !isUnderlineLeaf && !isCircleNode) {
-            val barColor = if (progress.percent == 100) Color(0xFF10B981) else textColor.copy(alpha = 0.95f)
-            val barTrack = textColor.copy(alpha = 0.20f)
+            val barColor = if (progress.percent == 100) Color(0xFF10B981) else textColor.copy(alpha = 0.96f)
+            val barTrack = textColor.copy(alpha = 0.18f)
             val barFraction = progress.fraction.coerceIn(0f, 1f)
             Modifier.drawWithContent {
                 drawContent()
-                val barHeight = 3.5.dp.toPx()
+                val barHeight = 2.8.dp.toPx()
                 val topY = size.height - barHeight
                 drawRect(
                     color = barTrack,
@@ -430,17 +446,37 @@ fun MindMapNodeCard(
             else -> 9.dp
         }
 
+        val glowShadowColor = when {
+            isSearchHighlighted -> Color(0xFFFBBF24)
+            isLinkSource -> Color(0xFF38BDF8)
+            isSelected -> extras.selectionHalo
+            isRoot -> backgroundColor
+            else -> if (extras.isDark) backgroundColor.copy(alpha = 0.45f) else Color(0xFF0F172A).copy(alpha = 0.25f)
+        }
+
         Surface(
             shape = nodeShape,
             color = surfaceFillColor,
             border = borderStroke,
             shadowElevation = when {
                 isUnderlineLeaf -> 0.dp
-                isSelected || isSearchHighlighted -> 12.dp
-                isRoot -> 8.dp
-                else -> 4.dp
+                isSelected || isSearchHighlighted || isLinkSource -> 16.dp
+                isRoot -> 12.dp
+                else -> 6.dp
             },
-            modifier = nodeSurfaceModifier.then(progressBarModifier),
+            modifier = nodeSurfaceModifier
+                .then(
+                    if (!isUnderlineLeaf && (isSelected || isSearchHighlighted || isLinkSource || isRoot)) {
+                        Modifier.graphicsLayer {
+                            ambientShadowColor = glowShadowColor
+                            spotShadowColor = glowShadowColor
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(glassSheenModifier)
+                .then(progressBarModifier),
         ) {
             Column(
                 modifier = Modifier
@@ -768,14 +804,14 @@ fun MindMapNodeCard(
             }
         }
 
-        // Crisp high-contrast corner Note indicator badge for instant visual scanning
+        // Crisp high-contrast corner Note indicator badge dot for instant visual scanning
         if (hasNote) {
             val noteCd = stringResource(R.string.cd_node_has_note)
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)),
-                shadowElevation = 3.dp,
+                color = extras.glassSurfaceStrong,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)),
+                shadowElevation = 5.dp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset(x = 6.dp, y = (-6).dp)
@@ -788,7 +824,7 @@ fun MindMapNodeCard(
                         imageVector = Icons.Outlined.StickyNote2,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(12.dp),
+                        modifier = Modifier.size(11.dp),
                     )
                 }
             }
@@ -815,14 +851,14 @@ fun MindMapNodeCard(
             }
         }
 
-        // Collapse / Expand count badge: "+N" when collapsed, "−" when expanded with children
+        // Compact frosted glass collapse / expand count pills: "+N" when collapsed, "−" when expanded with children
         if (node.isCollapsed && hiddenDescendantCount > 0) {
             val badgeDescription = stringResource(R.string.cd_node_collapse_badge, hiddenDescendantCount)
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                border = BorderStroke(1.5.dp, backgroundColor),
-                shadowElevation = 4.dp,
+                color = extras.glassSurfaceStrong,
+                border = BorderStroke(1.dp, backgroundColor.copy(alpha = 0.90f)),
+                shadowElevation = 5.dp,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .offset(x = 18.dp)
@@ -835,7 +871,7 @@ fun MindMapNodeCard(
                     text = "+$hiddenDescendantCount",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
                 )
             }
         } else if (!node.isCollapsed && hasChildren && !isDimmedByPresentation && (!isLayoutLocked || isExploreMode)) {
@@ -852,9 +888,9 @@ fun MindMapNodeCard(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
-                    border = BorderStroke(1.25.dp, backgroundColor.copy(alpha = 0.85f)),
-                    shadowElevation = 3.dp,
+                    color = extras.glassSurfaceStrong,
+                    border = BorderStroke(0.9.dp, backgroundColor.copy(alpha = 0.78f)),
+                    shadowElevation = 4.dp,
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,

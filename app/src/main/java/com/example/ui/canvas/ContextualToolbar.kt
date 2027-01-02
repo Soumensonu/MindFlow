@@ -65,10 +65,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.theme.GlassCyan
+import com.example.ui.theme.GlassIndigo
+import com.example.ui.theme.GlassSpecs
+import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.MindFlowTheme
 
-private val ToolbarShape = RoundedCornerShape(26.dp)
-private val ActionPillShape = RoundedCornerShape(16.dp)
+private val ToolbarShape = RoundedCornerShape(28.dp)
+private val ActionPillShape = RoundedCornerShape(18.dp)
 
 @Composable
 private fun Floating3DToolbarContainer(
@@ -77,64 +81,22 @@ private fun Floating3DToolbarContainer(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val extras = MindFlowTheme.extras
-    val isDark = extras.isDark
-    val containerBrush = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xF5252B3E),
-                Color(0xF5171C29),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFCFFFFFF),
-                Color(0xFCF2F5FC),
-            ),
-        )
-    }
-    val rimBrush = if (accentBorder) {
-        Brush.verticalGradient(
-            colors = listOf(
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-            ),
-        )
-    } else if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.22f),
-                extras.subtleBorder.copy(alpha = 0.75f),
-                Color.Black.copy(alpha = 0.28f),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White,
-                Color(0xFFD8E0F0),
-                Color(0xFFC5D0E8),
-            ),
-        )
-    }
-
+    val isDark = MindFlowTheme.extras.isDark
     Box(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 12.dp)
-            .shadow(
-                elevation = if (isDark) 20.dp else 14.dp,
-                shape = ToolbarShape,
-                ambientColor = if (isDark) Color.Black else Color(0xFF334155),
-                spotColor = if (isDark) Color.Black else Color(0xFF1E3A8A).copy(alpha = 0.26f),
-            )
-            .clip(ToolbarShape)
-            .background(containerBrush)
-            .border(width = 1.dp, brush = rimBrush, shape = ToolbarShape)
-            .testTag(testTag),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
-        content()
+        GlassSurface(
+            shape = ToolbarShape,
+            strong = true,
+            accentColor = if (accentBorder) MaterialTheme.colorScheme.primary else null,
+            borderWidth = GlassSpecs.RimWidthStrong,
+            elevation = if (isDark) 22.dp else 14.dp,
+            modifier = Modifier.testTag(testTag),
+        ) {
+            content()
+        }
     }
 }
 
@@ -473,21 +435,43 @@ private fun ToolbarActionButton(
 
     val activeBrush = if (isDark) {
         Brush.linearGradient(
-            colors = listOf(Color(0xFF5A7CFF), Color(0xFF6366F1), Color(0xFF3B82F6)),
+            colors = listOf(
+                GlassIndigo.copy(alpha = 0.36f),
+                GlassCyan.copy(alpha = 0.24f),
+            ),
         )
     } else {
         Brush.linearGradient(
-            colors = listOf(Color(0xFF3B5BDB), Color(0xFF4F46E5), Color(0xFF2563EB)),
+            colors = listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                Color(0xFF0284C7).copy(alpha = 0.12f),
+            ),
         )
     }
-    val activeRim = Brush.verticalGradient(
-        colors = listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.08f)),
+    val activeRim = Brush.linearGradient(
+        colors = if (isDark) {
+            listOf(
+                GlassCyan.copy(alpha = 0.65f),
+                Color.White.copy(alpha = 0.34f),
+                GlassIndigo.copy(alpha = 0.55f),
+            )
+        } else {
+            listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.48f),
+                Color.White.copy(alpha = 0.85f),
+            )
+        },
     )
-    val glowColor = if (isDark) Color(0xFF6366F1) else Color(0xFF3B5BDB)
+    val glowColor = if (isDark) GlassIndigo else MaterialTheme.colorScheme.primary
     val showPill = isHighlighted && enabled
-    val resolvedTint = if (showPill) Color.White else tint
+    val resolvedTint = when {
+        showPill && isDark -> Color(0xFFF0F6FF)
+        showPill -> MaterialTheme.colorScheme.primary
+        else -> tint
+    }
     val labelColor = when {
-        showPill -> Color.White
+        showPill && isDark -> Color(0xFFE0F2FE)
+        showPill -> MaterialTheme.colorScheme.primary
         tint == MaterialTheme.colorScheme.onSurface -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> tint
     }
@@ -496,8 +480,8 @@ private fun ToolbarActionButton(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
-            .widthIn(min = 58.dp)
-            .height(54.dp)
+            .widthIn(min = 56.dp)
+            .height(52.dp)
             .offset(y = liftY)
             .graphicsLayer {
                 scaleX = scale
@@ -507,13 +491,13 @@ private fun ToolbarActionButton(
                 if (showPill) {
                     Modifier
                         .shadow(
-                            elevation = if (isDark) 10.dp else 8.dp,
+                            elevation = if (isDark) 10.dp else 4.dp,
                             shape = ActionPillShape,
-                            ambientColor = glowColor.copy(alpha = 0.7f),
-                            spotColor = glowColor.copy(alpha = 0.8f),
+                            ambientColor = glowColor.copy(alpha = if (isDark) 0.50f else 0.16f),
+                            spotColor = GlassCyan.copy(alpha = if (isDark) 0.38f else 0.16f),
                         )
                         .background(activeBrush, ActionPillShape)
-                        .border(width = 1.dp, brush = activeRim, shape = ActionPillShape)
+                        .border(width = 0.75.dp, brush = activeRim, shape = ActionPillShape)
                 } else {
                     Modifier
                 },

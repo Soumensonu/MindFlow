@@ -48,6 +48,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.graphics.Bitmap
 import com.example.R
+import com.example.ui.theme.GlassCard
+import com.example.ui.theme.GlassEmerald
+import com.example.ui.theme.GlassEmeraldLight
+import com.example.ui.theme.GlassIconWell
+import com.example.ui.theme.GlassSpecs
+import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.MindFlowTheme
 
 enum class SettingsPage {
@@ -72,43 +78,15 @@ fun ElevatedSettingsHubCard(
     modifier: Modifier = Modifier,
 ) {
     val extras = MindFlowTheme.extras
-    val shape = RoundedCornerShape(20.dp)
-    val rimBrush = Brush.verticalGradient(
-        colors = if (extras.isDark) {
-            listOf(
-                Color.White.copy(alpha = 0.16f),
-                extras.subtleBorder.copy(alpha = 0.72f),
-                Color.Black.copy(alpha = 0.35f),
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.95f),
-                extras.subtleBorder.copy(alpha = 0.85f),
-                Color(0xFF0F172A).copy(alpha = 0.08f),
-            )
-        },
-    )
 
-    Surface(
+    GlassCard(
         onClick = onClick,
-        shape = shape,
-        color = if (extras.isDark) {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        tonalElevation = if (extras.isDark) 4.dp else 2.dp,
-        shadowElevation = 0.dp,
+        shape = GlassSpecs.CardShape,
+        borderWidth = GlassSpecs.RimWidthThin,
+        elevation = if (extras.isDark) 10.dp else 5.dp,
         modifier = modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = if (extras.isDark) 10.dp else 6.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (extras.isDark) 0.45f else 0.10f),
-                spotColor = Color.Black.copy(alpha = if (extras.isDark) 0.55f else 0.14f),
-            )
-            .border(width = 1.dp, brush = rimBrush, shape = shape)
-            .heightIn(min = 72.dp)
+            .heightIn(min = 74.dp)
             .testTag(testTag),
     ) {
         Row(
@@ -117,25 +95,12 @@ fun ElevatedSettingsHubCard(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 13.dp),
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(iconContainerColor)
-                    .border(
-                        width = 1.dp,
-                        color = iconTint.copy(alpha = if (extras.isDark) 0.28f else 0.18f),
-                        shape = RoundedCornerShape(14.dp),
-                    ),
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+            GlassIconWell(
+                icon = icon,
+                tint = iconTint,
+                size = 44.dp,
+                iconSize = 21.dp,
+            )
 
             Spacer(modifier = Modifier.width(14.dp))
 
@@ -166,7 +131,16 @@ fun ElevatedSettingsHubCard(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
+                    .background(
+                        if (extras.isDark) Color.White.copy(alpha = 0.06f)
+                        else Color(0xFF0F172A).copy(alpha = 0.05f),
+                    )
+                    .border(
+                        width = 0.5.dp,
+                        color = if (extras.isDark) Color.White.copy(alpha = 0.12f)
+                        else Color(0xFF0F172A).copy(alpha = 0.08f),
+                        shape = CircleShape,
+                    ),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -193,27 +167,7 @@ fun GoogleAccountMiniHeaderCard(
     modifier: Modifier = Modifier,
 ) {
     val extras = MindFlowTheme.extras
-    val shape = RoundedCornerShape(22.dp)
-    val surfaceBrush = Brush.linearGradient(
-        colors = if (extras.isDark) {
-            listOf(
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            )
-        } else {
-            listOf(
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                MaterialTheme.colorScheme.surface,
-            )
-        },
-    )
-    val rimColor = if (isSignedIn && isConnectedToDrive) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
-    } else if (extras.isDark) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        extras.subtleBorder
-    }
+    val emeraldAccent = if (extras.isDark) GlassEmerald else GlassEmeraldLight
 
     val pillPositive = isSignedIn && isConnectedToDrive
     val pillWarning = needsOAuthSetup && !isSignedIn
@@ -226,31 +180,28 @@ fun GoogleAccountMiniHeaderCard(
         else -> stringResource(R.string.settings_hub_sync_pill_connect)
     }
     val pillBg = when {
-        isSyncing || pillPositive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+        pillPositive -> emeraldAccent.copy(alpha = if (extras.isDark) 0.18f else 0.12f)
+        isSyncing -> MaterialTheme.colorScheme.primary.copy(alpha = if (extras.isDark) 0.20f else 0.12f)
         pillWarning -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
-        else -> MaterialTheme.colorScheme.surfaceVariant
+        else -> if (extras.isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.06f)
     }
     val pillFg = when {
-        isSyncing || pillPositive -> MaterialTheme.colorScheme.onPrimaryContainer
+        pillPositive -> emeraldAccent
+        isSyncing -> MaterialTheme.colorScheme.primary
         pillWarning -> MaterialTheme.colorScheme.onErrorContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    Surface(
+    GlassCard(
         onClick = onClick,
-        shape = shape,
-        color = Color.Transparent,
+        shape = GlassSpecs.HeroCardShape,
+        strong = true,
+        accentColor = if (pillPositive) emeraldAccent else MaterialTheme.colorScheme.primary,
+        borderWidth = GlassSpecs.RimWidthStrong,
+        elevation = if (extras.isDark) 14.dp else 8.dp,
         modifier = modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = if (extras.isDark) 12.dp else 7.dp,
-                shape = shape,
-                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = if (extras.isDark) 0.25f else 0.10f),
-                spotColor = Color.Black.copy(alpha = if (extras.isDark) 0.55f else 0.14f),
-            )
-            .background(brush = surfaceBrush, shape = shape)
-            .border(width = 1.dp, color = rimColor, shape = shape)
-            .heightIn(min = 76.dp)
+            .heightIn(min = 78.dp)
             .testTag("settings_hub_account_header"),
     ) {
         Row(
@@ -423,36 +374,12 @@ fun SettingsSectionCard(
     content: @Composable () -> Unit,
 ) {
     val extras = MindFlowTheme.extras
-    val shape = RoundedCornerShape(20.dp)
-    val rimBrush = Brush.verticalGradient(
-        colors = if (extras.isDark) {
-            listOf(
-                Color.White.copy(alpha = 0.14f),
-                extras.subtleBorder.copy(alpha = 0.72f),
-                Color.Black.copy(alpha = 0.28f),
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.90f),
-                extras.subtleBorder.copy(alpha = 0.85f),
-                Color(0xFF0F172A).copy(alpha = 0.06f),
-            )
-        },
-    )
 
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = if (extras.isDark) 3.dp else 1.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = if (extras.isDark) 8.dp else 4.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (extras.isDark) 0.40f else 0.08f),
-                spotColor = Color.Black.copy(alpha = if (extras.isDark) 0.50f else 0.10f),
-            )
-            .border(width = 1.dp, brush = rimBrush, shape = shape),
+    GlassSurface(
+        shape = GlassSpecs.CardShape,
+        borderWidth = GlassSpecs.RimWidthThin,
+        elevation = if (extras.isDark) 10.dp else 5.dp,
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
@@ -464,20 +391,13 @@ fun SettingsSectionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Surface(
+                GlassIconWell(
+                    icon = icon,
+                    tint = MaterialTheme.colorScheme.primary,
+                    size = 34.dp,
+                    iconSize = 17.dp,
                     shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
+                )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = title,

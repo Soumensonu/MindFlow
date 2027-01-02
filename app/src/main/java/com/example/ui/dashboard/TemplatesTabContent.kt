@@ -71,7 +71,16 @@ import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodePalette
 import com.example.domain.templates.MindFlowTemplate
 import com.example.domain.templates.MindFlowTemplates
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.font.FontWeight
 import com.example.domain.templates.TemplateCategory
+import com.example.ui.theme.GlassCard
+import com.example.ui.theme.GlassFilterPill
+import com.example.ui.theme.GlassIconWell
+import com.example.ui.theme.GlassSearchBar
+import com.example.ui.theme.GlassSpecs
 import com.example.ui.theme.MindFlowTheme
 
 @Composable
@@ -102,20 +111,20 @@ fun TemplatesTabContent(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Header + Search Bar + Category Filter Chips stay anchored cleanly above the grid
+        // Editorial Header + Glass Search Bar + Translucent Category Filter Pills
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = stringResource(R.string.templates_header_title),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
@@ -125,49 +134,14 @@ fun TemplatesTabContent(
                 )
             }
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.templates_search_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { searchQuery = "" },
-                            modifier = Modifier.testTag("templates_clear_search_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = stringResource(R.string.action_clear_search),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = extras.subtleBorder,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .testTag("templates_search_input"),
+            GlassSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = stringResource(R.string.templates_search_placeholder),
+                clearContentDescription = stringResource(R.string.action_clear_search),
+                testTag = "templates_search_input",
+                clearTestTag = "templates_clear_search_button",
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
 
             Row(
@@ -176,48 +150,33 @@ fun TemplatesTabContent(
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilterChip(
+                GlassFilterPill(
+                    label = "${stringResource(R.string.templates_category_all)} (${allTemplates.size})",
                     selected = selectedCategory == null,
                     onClick = { selectedCategory = null },
-                    label = {
-                        Text(
-                            text = "${stringResource(R.string.templates_category_all)} (${allTemplates.size})",
-                            maxLines = 1,
-                        )
-                    },
-                    modifier = Modifier.testTag("template_cat_all"),
+                    testTag = "template_cat_all",
                 )
                 TemplateCategory.entries.forEach { cat ->
                     val accent = remember(cat.accentHex) { NodePalette.parseColor(cat.accentHex) }
                     val count = categoryCounts[cat] ?: 0
-                    FilterChip(
+                    GlassFilterPill(
+                        label = "${cat.localizedLabel(appLanguage)} ($count)",
                         selected = selectedCategory == cat,
+                        accentColor = accent,
                         onClick = {
                             selectedCategory = if (selectedCategory == cat) null else cat
                         },
-                        leadingIcon = {
+                        leadingContent = {
                             Icon(
                                 imageVector = cat.iconVector(),
                                 contentDescription = null,
-                                tint = if (selectedCategory == cat) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    accent
-                                },
-                                modifier = Modifier.size(16.dp),
+                                tint = accent,
+                                modifier = Modifier.size(15.dp),
                             )
                         },
-                        label = {
-                            Text(
-                                text = "${cat.localizedLabel(appLanguage)} ($count)",
-                                maxLines = 1,
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accent.copy(alpha = 0.22f),
-                        ),
-                        modifier = Modifier.testTag("template_cat_${cat.id}"),
+                        testTag = "template_cat_${cat.id}",
                     )
                 }
             }
@@ -232,40 +191,50 @@ fun TemplatesTabContent(
                 modifier = Modifier.weight(1f),
             )
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 168.dp),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 10.dp,
-                    bottom = 28.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("templates_grid"),
+                    .fillMaxWidth(),
             ) {
-                if (selectedCategory != null || searchQuery.isNotBlank()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            text = stringResource(R.string.templates_showing_count, filteredTemplates.size),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 2.dp),
+                val gridColumns = if (maxWidth >= 600.dp) {
+                    GridCells.Adaptive(minSize = 188.dp)
+                } else {
+                    GridCells.Fixed(2)
+                }
+                LazyVerticalGrid(
+                    columns = gridColumns,
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 12.dp,
+                        bottom = 112.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("templates_grid"),
+                ) {
+                    if (selectedCategory != null || searchQuery.isNotBlank()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = stringResource(R.string.templates_showing_count, filteredTemplates.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 2.dp),
+                            )
+                        }
+                    }
+                    items(
+                        items = filteredTemplates,
+                        key = { it.id },
+                    ) { template ->
+                        TemplateCard(
+                            template = template,
+                            appLanguage = appLanguage,
+                            onClick = { if (!isCreating) selectedTemplate = template },
                         )
                     }
-                }
-                items(
-                    items = filteredTemplates,
-                    key = { it.id },
-                ) { template ->
-                    TemplateCard(
-                        template = template,
-                        appLanguage = appLanguage,
-                        onClick = { if (!isCreating) selectedTemplate = template },
-                    )
                 }
             }
         }
@@ -301,47 +270,54 @@ private fun TemplateCard(
         template.previewNodes(appLanguage)
     }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (extras.isDark) Color.White.copy(alpha = 0.09f) else extras.subtleBorder,
-        ),
-        shadowElevation = if (extras.isDark) 6.dp else 4.dp,
-        tonalElevation = if (extras.isDark) 2.dp else 1.dp,
+    GlassCard(
+        onClick = onClick,
+        shape = GlassSpecs.CardShape,
+        borderWidth = GlassSpecs.RimWidthThin,
+        elevation = if (extras.isDark) 10.dp else 6.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
             .testTag("template_card_${template.id}"),
     ) {
         Column {
-            // Color-coded live mini-map preview matching template layout
+            // High-contrast glowing live mini-map preview matching template layout
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(106.dp)
+                    .height(108.dp)
                     .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-                    .clip(RoundedCornerShape(14.dp)),
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(
+                        width = 0.75.dp,
+                        color = accentColor.copy(alpha = if (extras.isDark) 0.24f else 0.16f),
+                        shape = RoundedCornerShape(14.dp),
+                    ),
             ) {
                 MiniMapPreviewCanvas(
                     nodes = previewNodes,
                     layoutTypeKey = template.layout.storageKey,
                 )
 
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                    shape = RoundedCornerShape(8.dp),
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp),
+                        .padding(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (extras.isDark) Color(0xB80B0E14) else Color(0xE0FFFFFF),
+                        )
+                        .border(
+                            width = 0.5.dp,
+                            color = if (extras.isDark) Color.White.copy(alpha = 0.18f) else extras.subtleBorder,
+                            shape = CircleShape,
+                        )
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = template.layout.label,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        maxLines = 1,
                     )
                 }
             }
@@ -352,15 +328,19 @@ private fun TemplateCard(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Category badge
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = accentColor.copy(alpha = 0.14f),
+                // Translucent tinted category badge pill
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = if (extras.isDark) 0.16f else 0.11f))
+                        .border(
+                            width = 0.5.dp,
+                            color = accentColor.copy(alpha = if (extras.isDark) 0.36f else 0.24f),
+                            shape = CircleShape,
+                        )
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = template.category.iconVector(),
                             contentDescription = null,
@@ -370,7 +350,7 @@ private fun TemplateCard(
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
                             text = template.category.localizedLabel(appLanguage),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             color = accentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -380,7 +360,7 @@ private fun TemplateCard(
 
                 Text(
                     text = "${template.emoji} ${template.localizedTitle(appLanguage)}",
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -425,19 +405,24 @@ private fun TemplateMetaChip(
     text: String,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+    val isDark = MindFlowTheme.extras.isDark
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0F172A).copy(alpha = 0.05f))
+            .border(
+                width = 0.5.dp,
+                color = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFF0F172A).copy(alpha = 0.08f),
+                shape = CircleShape,
+            )
+            .padding(horizontal = 6.dp, vertical = 3.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(12.dp),
+                modifier = Modifier.size(11.dp),
             )
             Spacer(modifier = Modifier.width(3.dp))
             Text(
@@ -461,20 +446,13 @@ private fun TemplatesEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Surface(
+        GlassIconWell(
+            icon = Icons.Outlined.Search,
+            tint = MaterialTheme.colorScheme.primary,
+            size = 68.dp,
+            iconSize = 28.dp,
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.size(64.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-        }
+        )
         Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = stringResource(R.string.templates_empty_title),
