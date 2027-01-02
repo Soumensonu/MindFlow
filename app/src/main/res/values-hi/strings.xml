@@ -500,4 +500,13 @@
     <string name="settings_account_sync_section">मल्टी-डिवाइस क्लाउड सिंक</string>
     <string name="settings_account_oauth_section">OAuth सेटअप और डायग्नोस्टिक्स</string>
     <string name="settings_account_oauth_subtitle">Web Client ID, SHA-1 फ़िंगरप्रिंट और वैकल्पिक टोकन</string>
+    <string name="mode_explore">एक्सप्लोर</string>
+    <string name="explore_mode_title">एक्सप्लोर मोड</string>
+    <string name="explore_mode_tap_hint">शाखाएँ दिखाने या समेटने के लिए किसी नोड पर टैप करें</string>
+    <string name="action_reveal_next">अगला दिखाएँ</string>
+    <string name="action_full_view">पूर्ण दृश्य</string>
+    <string name="action_expand_all">सभी फैलाएँ (पूर्ण दृश्य)</string>
+    <string name="action_exit_explore">एक्सप्लोर बंद</string>
+    <string name="cd_enter_explore_mode">एक्सप्लोर मोड खोलें</string>
+    <string name="cd_node_collapse_action">शाखा समेटें</string>
 </resources>

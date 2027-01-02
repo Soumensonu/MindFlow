@@ -500,4 +500,13 @@
     <string name="settings_account_sync_section">মাল্টি-ডিভাইস ক্লাউড সিঙ্ক</string>
     <string name="settings_account_oauth_section">OAuth সেটআপ ও ডায়াগনস্টিকস</string>
     <string name="settings_account_oauth_subtitle">Web Client ID, SHA-1 ফিঙ্গারপ্রিন্ট ও ঐচ্ছিক টোকেন</string>
+    <string name="mode_explore">এক্সপ্লোর</string>
+    <string name="explore_mode_title">এক্সপ্লোর মোড</string>
+    <string name="explore_mode_tap_hint">শাখা দেখাতে বা গোটাতে যেকোনো নোডে ট্যাপ করুন</string>
+    <string name="action_reveal_next">পরবর্তী দেখান</string>
+    <string name="action_full_view">সম্পূর্ণ ভিউ</string>
+    <string name="action_expand_all">সব প্রসারিত করুন (সম্পূর্ণ ভিউ)</string>
+    <string name="action_exit_explore">এক্সপ্লোর বন্ধ</string>
+    <string name="cd_enter_explore_mode">এক্সপ্লোর মোডে যান</string>
+    <string name="cd_node_collapse_action">শাখা গোটান</string>
 </resources>

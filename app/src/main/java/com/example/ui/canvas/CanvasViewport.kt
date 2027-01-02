@@ -119,6 +119,8 @@ fun CanvasViewport(
     handDrawnStyle: Boolean = false,
     animatedConnectors: Boolean = false,
     isLayoutLocked: Boolean = false,
+    isExploreMode: Boolean = false,
+    nodeIdsWithChildren: Set<Long> = emptySet(),
     presentationFocusIds: Set<Long>? = null,
     hiddenCounts: Map<Long, Int>,
     selectedNodeIds: Set<Long>,
@@ -136,6 +138,7 @@ fun CanvasViewport(
     imageStorage: ImageAttachmentStorage,
     onViewportSizeChanged: (IntSize) -> Unit,
     onPanZoom: (panDelta: Offset, zoomFactor: Float, centroid: Offset) -> Unit,
+    onUserCameraGesture: () -> Unit = {},
     onTapEmptyCanvas: () -> Unit,
     onDoubleTapEmptyCanvas: () -> Unit,
     onNodeMeasured: (Long, WorldSizeDp) -> Unit,
@@ -159,10 +162,12 @@ fun CanvasViewport(
     val extras = MindFlowTheme.extras
 
     val latestOnPanZoom by rememberUpdatedState(onPanZoom)
+    val latestOnUserCameraGesture by rememberUpdatedState(onUserCameraGesture)
     val latestOnTapEmpty by rememberUpdatedState(onTapEmptyCanvas)
     val latestOnDoubleTapEmpty by rememberUpdatedState(onDoubleTapEmptyCanvas)
     val latestOnLinkClick by rememberUpdatedState(onLinkClick)
     val latestIsLayoutLocked by rememberUpdatedState(isLayoutLocked)
+    val latestIsExploreMode by rememberUpdatedState(isExploreMode)
     val latestIsLinkMode by rememberUpdatedState(linkSourceNodeId != null)
     val latestIsPresentationMode by rememberUpdatedState(presentationFocusIds != null)
 
@@ -196,23 +201,56 @@ fun CanvasViewport(
     var targetPositions by remember { mutableStateOf<Map<Long, WorldPoint>>(emptyMap()) }
     val morphProgress = remember { Animatable(1f) }
 
+    // Shared single-Animatable state for collapse/expand subtree enter & exit fades/scales
+    var previousVisibleNodesMap by remember { mutableStateOf<Map<Long, NodeEntity>>(emptyMap()) }
+    var exitingNodes by remember { mutableStateOf<Map<Long, NodeEntity>>(emptyMap()) }
+    var enteringNodeIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var transitionAnchors by remember { mutableStateOf<Map<Long, WorldPoint>>(emptyMap()) }
+    val transitionProgress = remember { Animatable(1f) }
+
     val nodePositionKey = remember(visibleNodes, layoutType) {
         visibleNodes.map { Triple(it.id, it.posX, it.posY) } to layoutType
     }
 
     LaunchedEffect(nodePositionKey) {
         val nextMap = visibleNodes.associate { it.id to WorldPoint(it.posX, it.posY) }
+        val nextNodesMap = visibleNodes.associateBy { it.id }
+
         if (targetPositions.isEmpty()) {
             previousPositions = nextMap
             targetPositions = nextMap
+            previousVisibleNodesMap = nextNodesMap
+            exitingNodes = emptyMap()
+            enteringNodeIds = emptySet()
+            transitionAnchors = emptyMap()
             morphProgress.snapTo(1f)
+            transitionProgress.snapTo(1f)
             return@LaunchedEffect
         }
+
+        val addedIds = nextNodesMap.keys - previousVisibleNodesMap.keys
+        val removedIds = previousVisibleNodesMap.keys - nextNodesMap.keys
+        val hasEnterOrExit = (addedIds.isNotEmpty() || removedIds.isNotEmpty()) && dragOffsetsDp.isEmpty()
+
         val movedNodes = nextMap.count { (id, pos) ->
             val old = targetPositions[id] ?: return@count false
             abs(pos.x - old.x) > 4f || abs(pos.y - old.y) > 4f
         }
-        val shouldAnimate = movedNodes >= 2 && dragOffsetsDp.isEmpty()
+        val shouldMorph = (movedNodes >= 2 || hasEnterOrExit) && dragOffsetsDp.isEmpty()
+
+        fun nearestAncestorPoint(
+            node: NodeEntity,
+            lookup: Map<Long, NodeEntity>,
+            fallbackMap: Map<Long, WorldPoint>,
+        ): WorldPoint {
+            val visited = mutableSetOf<Long>()
+            var pid = node.parentId
+            while (pid != null && visited.add(pid)) {
+                fallbackMap[pid]?.let { return it }
+                pid = lookup[pid]?.parentId
+            }
+            return WorldPoint(node.posX, node.posY)
+        }
 
         val startSnapshot = targetPositions.mapValues { (id, fallback) ->
             val p = previousPositions[id] ?: fallback
@@ -225,30 +263,116 @@ fun CanvasViewport(
         previousPositions = startSnapshot
         targetPositions = nextMap
 
-        if (shouldAnimate) {
+        if (hasEnterOrExit) {
+            val newExiting = removedIds.mapNotNull { id ->
+                val oldNode = previousVisibleNodesMap[id] ?: return@mapNotNull null
+                id to oldNode
+            }.toMap()
+            val anchors = mutableMapOf<Long, WorldPoint>()
+            newExiting.forEach { (id, oldNode) ->
+                anchors[id] = nearestAncestorPoint(oldNode, previousVisibleNodesMap, nextMap)
+            }
+            addedIds.forEach { id ->
+                val newNode = nextNodesMap[id] ?: return@forEach
+                anchors[id] = nearestAncestorPoint(newNode, nextNodesMap, startSnapshot.ifEmpty { nextMap })
+            }
+            exitingNodes = newExiting
+            enteringNodeIds = addedIds
+            transitionAnchors = anchors
+            transitionProgress.snapTo(0f)
+        } else {
+            exitingNodes = emptyMap()
+            enteringNodeIds = emptySet()
+            transitionAnchors = emptyMap()
+            transitionProgress.snapTo(1f)
+        }
+
+        previousVisibleNodesMap = nextNodesMap
+
+        if (shouldMorph) {
             morphProgress.snapTo(0f)
-            morphProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-            )
+            if (hasEnterOrExit) {
+                morphProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 290, easing = FastOutSlowInEasing),
+                ) {
+                    // Drive transitionProgress strictly in lockstep on the same frame clock
+                }
+            } else {
+                morphProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                )
+            }
+            if (hasEnterOrExit) {
+                transitionProgress.snapTo(1f)
+                exitingNodes = emptyMap()
+                enteringNodeIds = emptySet()
+                transitionAnchors = emptyMap()
+            }
         } else {
             morphProgress.snapTo(1f)
+            transitionProgress.snapTo(1f)
+            exitingNodes = emptyMap()
+            enteringNodeIds = emptySet()
+            transitionAnchors = emptyMap()
         }
     }
 
+    val isTransitionActive = morphProgress.value < 1f || exitingNodes.isNotEmpty() || enteringNodeIds.isNotEmpty()
+    val sharedTransitionT = if (exitingNodes.isNotEmpty() || enteringNodeIds.isNotEmpty()) {
+        morphProgress.value.coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+
+    val renderNodes: List<NodeEntity> = remember(visibleNodes, exitingNodes) {
+        if (exitingNodes.isEmpty()) visibleNodes
+        else visibleNodes + exitingNodes.values
+    }
+    val renderById = remember(renderNodes) { renderNodes.associateBy { it.id } }
+
     fun animatedWorldPosition(node: NodeEntity): WorldPoint {
         val t = morphProgress.value
-        val base = if (t < 1f) {
-            val from = previousPositions[node.id] ?: WorldPoint(node.posX, node.posY)
-            WorldPoint(
-                x = from.x + (node.posX - from.x) * t,
-                y = from.y + (node.posY - from.y) * t,
-            )
-        } else {
-            WorldPoint(node.posX, node.posY)
+        val base = when {
+            node.id in exitingNodes -> {
+                val anchor = transitionAnchors[node.id] ?: WorldPoint(node.posX, node.posY)
+                val from = previousPositions[node.id] ?: WorldPoint(node.posX, node.posY)
+                WorldPoint(
+                    x = from.x + (anchor.x - from.x) * t,
+                    y = from.y + (anchor.y - from.y) * t,
+                )
+            }
+            node.id in enteringNodeIds && t < 1f -> {
+                val anchor = transitionAnchors[node.id] ?: WorldPoint(node.posX, node.posY)
+                WorldPoint(
+                    x = anchor.x + (node.posX - anchor.x) * t,
+                    y = anchor.y + (node.posY - anchor.y) * t,
+                )
+            }
+            t < 1f -> {
+                val from = previousPositions[node.id] ?: WorldPoint(node.posX, node.posY)
+                WorldPoint(
+                    x = from.x + (node.posX - from.x) * t,
+                    y = from.y + (node.posY - from.y) * t,
+                )
+            }
+            else -> WorldPoint(node.posX, node.posY)
         }
         val drag = dragOffsetsDp[node.id] ?: return base
         return WorldPoint(base.x + drag.x, base.y + drag.y)
+    }
+
+    fun nodeTransitionAlpha(nodeId: Long): Float = when {
+        nodeId in exitingNodes -> (1f - sharedTransitionT).coerceIn(0f, 1f)
+        nodeId in enteringNodeIds -> sharedTransitionT.coerceIn(0f, 1f)
+        else -> 1f
+    }
+
+    fun nodeTransitionScale(nodeId: Long): Float = when {
+        nodeId in exitingNodes -> 1f - 0.28f * sharedTransitionT
+        nodeId in enteringNodeIds -> 0.72f + 0.28f * sharedTransitionT
+        else -> 1f
     }
 
     data class ComputedLinkRender(
@@ -279,10 +403,11 @@ fun CanvasViewport(
     val linkPillSizes = remember { mutableStateMapOf<Long, IntSize>() }
 
     val linkRenders = remember(
-        links, visibleNodes, visibleById, measuredSizesDp, panOffsetPx, scale, viewportSize, morphProgress.value, dragOffsetsDp
+        links, renderNodes, renderById, measuredSizesDp, panOffsetPx, scale, viewportSize, morphProgress.value, dragOffsetsDp, exitingNodes, enteringNodeIds
     ) {
-        val nodePaddingPx = 12f * densityValue * scale
-        val nodeRects = visibleNodes.map { node ->
+        val skipOverlapScoring = isTransitionActive
+        val nodeRects = if (skipOverlapScoring) emptyList() else renderNodes.map { node ->
+            val nodePaddingPx = 12f * densityValue * scale
             val pos = animatedWorldPosition(node)
             val sz = NodeGeometry.resolveNodeSize(node, measuredSizesDp)
             val c = toScreen(pos.x, pos.y)
@@ -311,8 +436,8 @@ fun CanvasViewport(
         }
 
         links.mapNotNull { link ->
-            val from = visibleById[link.fromNodeId] ?: return@mapNotNull null
-            val to = visibleById[link.toNodeId] ?: return@mapNotNull null
+            val from = renderById[link.fromNodeId] ?: return@mapNotNull null
+            val to = renderById[link.toNodeId] ?: return@mapNotNull null
             val fromPos = animatedWorldPosition(from)
             val toPos = animatedWorldPosition(to)
             val fromSize = NodeGeometry.resolveNodeSize(from, measuredSizesDp)
@@ -339,53 +464,55 @@ fun CanvasViewport(
 
             fun quadPt(t: Float): Offset = CrossLinkGeometry.evalQuadratic(pStart, control, end, t)
 
-            // Pick a clean non-overlapping label anchor offset away from node boxes
-            val pillHalfW = if (link.label.isNotBlank()) {
-                val measuredW = linkPillSizes[link.id]?.width?.toFloat()
-                if (measuredW != null && measuredW > 0f) measuredW / 2f
-                else (link.label.length * 3.4f + 12f) * densityValue
-            } else {
-                12f * densityValue
-            }
-            val pillHalfH = if (link.label.isNotBlank()) {
-                val measuredH = linkPillSizes[link.id]?.height?.toFloat()
-                if (measuredH != null && measuredH > 0f) measuredH / 2f
-                else 12f * densityValue
-            } else {
-                12f * densityValue
-            }
-
-            val candidates = listOf(
-                0.50f to 16f,
-                0.50f to -16f,
-                0.50f to 30f,
-                0.50f to -30f,
-                0.38f to 22f,
-                0.62f to 22f,
-                0.38f to -22f,
-                0.62f to -22f,
-                0.50f to 46f,
-                0.50f to -46f,
-                0.50f to 62f,
-                0.50f to -62f,
-                0.50f to 0f,
-            )
             var bestAnchor = quadPt(0.5f)
-            var bestScore = Float.MAX_VALUE
-            for ((t, nOffDp) in candidates) {
-                val basePt = quadPt(t)
-                val cand = Offset(
-                    x = basePt.x + nx * nOffDp * densityValue,
-                    y = basePt.y + ny * nOffDp * densityValue,
-                )
-                val score = overlapArea(cand.x, cand.y, pillHalfW, pillHalfH)
-                if (score == 0f) {
-                    bestAnchor = cand
-                    break
+            if (!skipOverlapScoring) {
+                // Pick a clean non-overlapping label anchor offset away from node boxes
+                val pillHalfW = if (link.label.isNotBlank()) {
+                    val measuredW = linkPillSizes[link.id]?.width?.toFloat()
+                    if (measuredW != null && measuredW > 0f) measuredW / 2f
+                    else (link.label.length * 3.4f + 12f) * densityValue
+                } else {
+                    12f * densityValue
                 }
-                if (score < bestScore) {
-                    bestScore = score
-                    bestAnchor = cand
+                val pillHalfH = if (link.label.isNotBlank()) {
+                    val measuredH = linkPillSizes[link.id]?.height?.toFloat()
+                    if (measuredH != null && measuredH > 0f) measuredH / 2f
+                    else 12f * densityValue
+                } else {
+                    12f * densityValue
+                }
+
+                val candidates = listOf(
+                    0.50f to 16f,
+                    0.50f to -16f,
+                    0.50f to 30f,
+                    0.50f to -30f,
+                    0.38f to 22f,
+                    0.62f to 22f,
+                    0.38f to -22f,
+                    0.62f to -22f,
+                    0.50f to 46f,
+                    0.50f to -46f,
+                    0.50f to 62f,
+                    0.50f to -62f,
+                    0.50f to 0f,
+                )
+                var bestScore = Float.MAX_VALUE
+                for ((t, nOffDp) in candidates) {
+                    val basePt = quadPt(t)
+                    val cand = Offset(
+                        x = basePt.x + nx * nOffDp * densityValue,
+                        y = basePt.y + ny * nOffDp * densityValue,
+                    )
+                    val score = overlapArea(cand.x, cand.y, pillHalfW, pillHalfH)
+                    if (score == 0f) {
+                        bestAnchor = cand
+                        break
+                    }
+                    if (score < bestScore) {
+                        bestScore = score
+                        bestAnchor = cand
+                    }
                 }
             }
 
@@ -435,14 +562,16 @@ fun CanvasViewport(
 
     // Viewport culling bounds (keeps 60 FPS on large maps by skipping off-screen node cards)
     val cullMarginPx = 280f * densityValue
-    val culledVisibleNodes = remember(
-        visibleNodes, viewportSize, panOffsetPx, scale, morphProgress.value, dragOffsetsDp, selectedNodeIds, highlightedNodeId
+    val culledRenderNodes = remember(
+        renderNodes, viewportSize, panOffsetPx, scale, morphProgress.value, dragOffsetsDp, selectedNodeIds, highlightedNodeId
     ) {
-        if (viewportSize.width == 0 || viewportSize.height == 0 || visibleNodes.size <= 35) {
-            visibleNodes
+        if (viewportSize.width == 0 || viewportSize.height == 0 || renderNodes.size <= 35) {
+            renderNodes
         } else {
-            visibleNodes.filter { node ->
-                if (node.id in selectedNodeIds || node.id == highlightedNodeId) return@filter true
+            renderNodes.filter { node ->
+                if (node.id in selectedNodeIds || node.id == highlightedNodeId || node.id in exitingNodes || node.id in enteringNodeIds) {
+                    return@filter true
+                }
                 val pos = animatedWorldPosition(node)
                 val sc = toScreen(pos.x, pos.y)
                 sc.x >= -cullMarginPx && sc.x <= viewportSize.width + cullMarginPx &&
@@ -451,7 +580,7 @@ fun CanvasViewport(
         }
     }
 
-    val childrenByParent = remember(visibleNodes) { visibleNodes.groupBy { it.parentId } }
+    val childrenByParent = remember(renderNodes) { renderNodes.groupBy { it.parentId } }
 
     val latestLinkRenders by rememberUpdatedState(linkRenders)
     val linkHitThresholdPx = 18.dp.value * densityValue
@@ -465,7 +594,7 @@ fun CanvasViewport(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { tapOffset ->
-                        if (!latestIsLayoutLocked && !latestIsLinkMode && !latestIsPresentationMode) {
+                        if (!latestIsLayoutLocked && !latestIsExploreMode && !latestIsLinkMode && !latestIsPresentationMode) {
                             val hit = latestLinkRenders.firstOrNull { item ->
                                 CrossLinkGeometry.distanceToQuadratic(
                                     tap = tapOffset,
@@ -505,6 +634,7 @@ fun CanvasViewport(
                                 val zoomTriggered = pointerCount >= 2 && abs(zoomChange - 1f) > 0.015f
                                 if (zoomTriggered || totalPan.getDistance() > touchSlop) {
                                     pastTouchSlop = true
+                                    latestOnUserCameraGesture()
                                 }
                             }
 
@@ -645,7 +775,7 @@ fun CanvasViewport(
             if (layoutType == MapLayoutType.BRACE_MAP) {
                 for ((parentId, kids) in childrenByParent) {
                     if (parentId == null || kids.isEmpty()) continue
-                    val parent = visibleById[parentId] ?: continue
+                    val parent = renderById[parentId] ?: continue
                     val pPos = animatedWorldPosition(parent)
                     val pSize = NodeGeometry.resolveNodeSize(parent, measuredSizesDp)
                     val pEdge = toScreen(pPos.x + pSize.widthDp / 2f, pPos.y)
@@ -655,6 +785,7 @@ fun CanvasViewport(
                     val lastY = toScreen(0f, animatedWorldPosition(lastChild).y).y
                     val braceX = pEdge.x + 22.dp.toPx() * scale
                     val braceColor = NodePalette.parseColor(firstChild.colorHex, Color(0xFF7C9BFF))
+                    val braceAlpha = minOf(nodeTransitionAlpha(parentId), kids.maxOf { nodeTransitionAlpha(it.id) }) * 0.9f
 
                     val bracePath = Path().apply {
                         val span = (lastY - firstY).coerceAtLeast(1f)
@@ -674,7 +805,7 @@ fun CanvasViewport(
                     }
                     drawPath(
                         path = bracePath,
-                        color = braceColor.copy(alpha = 0.9f),
+                        color = braceColor.copy(alpha = braceAlpha),
                         style = Stroke(width = branchWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
                     for (kid in kids) {
@@ -682,8 +813,9 @@ fun CanvasViewport(
                         val kSize = NodeGeometry.resolveNodeSize(kid, measuredSizesDp)
                         val kLeft = toScreen(kPos.x - kSize.widthDp / 2f, kPos.y)
                         val kColor = NodePalette.parseColor(kid.colorHex, braceColor)
+                        val kAlpha = minOf(nodeTransitionAlpha(parentId), nodeTransitionAlpha(kid.id)) * 0.85f
                         drawLine(
-                            color = kColor.copy(alpha = 0.85f),
+                            color = kColor.copy(alpha = kAlpha),
                             start = Offset(braceX + (if (kids.size > 1) 4.dp.toPx() * scale else 0f), kLeft.y),
                             end = kLeft,
                             strokeWidth = branchWidth * 0.85f,
@@ -692,9 +824,9 @@ fun CanvasViewport(
                     }
                 }
             } else {
-                for (child in visibleNodes) {
+                for (child in renderNodes) {
                     val parentId = child.parentId ?: continue
-                    val parent = visibleById[parentId] ?: continue
+                    val parent = renderById[parentId] ?: continue
 
                     val pPos = animatedWorldPosition(parent)
                     val cPos = animatedWorldPosition(child)
@@ -723,7 +855,8 @@ fun CanvasViewport(
                     val strokeW = if (spec.isStraightSpine) spineWidth else branchWidth
                     val isDimmedBranch = presentationFocusIds != null &&
                         (child.id !in presentationFocusIds || parent.id !in presentationFocusIds)
-                    val branchAlpha = if (isDimmedBranch) 0.16f else if (extras.isDark) 0.92f else 0.88f
+                    val animFade = minOf(nodeTransitionAlpha(parentId), nodeTransitionAlpha(child.id))
+                    val branchAlpha = (if (isDimmedBranch) 0.16f else if (extras.isDark) 0.92f else 0.88f) * animFade
 
                     if (connectorStyle == ConnectorStyle.TAPERED && !spec.isStraightSpine && !handDrawnStyle) {
                         val poly = ConnectorPathBuilder.taperedPolygonPoints(
@@ -843,6 +976,10 @@ fun CanvasViewport(
                 val lb = maxOf(item.start.y, item.end.y, item.control.y)
                 if (!rectIntersectsViewport(ll, lt, lr, lb)) continue
                 val linkColor = NodePalette.parseColor(item.link.colorHex, Color(0xFF38BDF8))
+                val linkFade = minOf(
+                    nodeTransitionAlpha(item.link.fromNodeId),
+                    nodeTransitionAlpha(item.link.toNodeId),
+                )
                 val effect = when (LinkLineStyle.fromKey(item.link.lineStyle)) {
                     LinkLineStyle.SOLID -> if (animatedConnectors && !isLayoutLocked) {
                         PathEffect.dashPathEffect(floatArrayOf(18f * scale, 10f * scale), -dashPhase * scale)
@@ -862,7 +999,7 @@ fun CanvasViewport(
                 }
                 drawPath(
                     path = linkPath,
-                    color = linkColor.copy(alpha = 0.92f),
+                    color = linkColor.copy(alpha = 0.92f * linkFade),
                     style = Stroke(width = linkStrokePx, cap = StrokeCap.Round, pathEffect = effect),
                 )
 
@@ -875,7 +1012,7 @@ fun CanvasViewport(
                         lineTo(endArrow.wing2.x, endArrow.wing2.y)
                         close()
                     }
-                    drawPath(path = arrowPath, color = linkColor)
+                    drawPath(path = arrowPath, color = linkColor.copy(alpha = linkFade))
                 }
                 if (arrowMode == LinkArrowMode.TWO_WAY) {
                     val startArrow = CrossLinkGeometry.arrowhead(item.control, item.start, arrowLen, arrowSpread)
@@ -885,7 +1022,7 @@ fun CanvasViewport(
                         lineTo(startArrow.wing2.x, startArrow.wing2.y)
                         close()
                     }
-                    drawPath(path = startArrowPath, color = linkColor)
+                    drawPath(path = startArrowPath, color = linkColor.copy(alpha = linkFade))
                 }
             }
 
@@ -942,7 +1079,7 @@ fun CanvasViewport(
             }
 
             androidx.compose.runtime.key("group_label_${gb.group.id}") {
-                val clickModifier = if (onGroupLabelClick != null && !isLayoutLocked) {
+                val clickModifier = if (onGroupLabelClick != null && !isLayoutLocked && !isExploreMode) {
                     Modifier.clickable { onGroupLabelClick(gb.group) }
                 } else {
                     Modifier
@@ -974,11 +1111,14 @@ fun CanvasViewport(
             }
         }
 
-        // Layer 2: Interactive Node Cards (viewport-culled for 60 FPS)
-        for (node in culledVisibleNodes) {
+        // Layer 2: Interactive Node Cards (viewport-culled for 60 FPS, incl. transient exiting nodes)
+        for (node in culledRenderNodes) {
             val worldPos = animatedWorldPosition(node)
             val isMatch = node.id in searchMatchIds
             val isDimmedPres = presentationFocusIds != null && node.id !in presentationFocusIds
+            val isExiting = node.id in exitingNodes
+            val tAlpha = nodeTransitionAlpha(node.id)
+            val tScale = nodeTransitionScale(node.id)
 
             androidx.compose.runtime.key(node.id) {
                 MindMapNodeCard(
@@ -987,7 +1127,7 @@ fun CanvasViewport(
                     viewportCenterPx = viewportCenterPx,
                     panOffsetPx = panOffsetPx,
                     scale = scale,
-                    isSelected = node.id in selectedNodeIds,
+                    isSelected = !isExiting && node.id in selectedNodeIds,
                     isMultiSelectMode = isMultiSelectMode,
                     isLinkSource = node.id == linkSourceNodeId,
                     isSearchHighlighted = node.id == highlightedNodeId || (searchActive && isMatch && highlightedNodeId == null),
@@ -999,18 +1139,22 @@ fun CanvasViewport(
                     sumSummary = if (showSumRollup) sumRollups[node.id] else null,
                     handDrawnStyle = handDrawnStyle,
                     isLayoutLocked = isLayoutLocked,
+                    isExploreMode = isExploreMode,
+                    hasChildren = node.id in nodeIdsWithChildren,
                     hiddenDescendantCount = hiddenCounts[node.id] ?: 0,
+                    transitionAlpha = tAlpha,
+                    transitionScale = tScale,
                     imageStorage = imageStorage,
-                    onMeasuredSizeDp = { sizeDp -> onNodeMeasured(node.id, sizeDp) },
-                    onTap = { onNodeTap(node.id) },
-                    onDoubleTap = { onNodeDoubleTap(node.id) },
-                    onLongPress = { onNodeLongPress(node.id) },
-                    onDragByWorldDp = { dx, dy -> onNodeDragBy(node.id, dx, dy) },
-                    onDragEnd = { onNodeDragEnd(node.id) },
-                    onDragCancel = { onNodeDragCancel() },
-                    onExpandBadgeClick = { onExpandNode(node.id) },
+                    onMeasuredSizeDp = { sizeDp -> if (!isExiting) onNodeMeasured(node.id, sizeDp) },
+                    onTap = { if (!isExiting) onNodeTap(node.id) },
+                    onDoubleTap = { if (!isExiting) onNodeDoubleTap(node.id) },
+                    onLongPress = { if (!isExiting) onNodeLongPress(node.id) },
+                    onDragByWorldDp = { dx, dy -> if (!isExiting) onNodeDragBy(node.id, dx, dy) },
+                    onDragEnd = { if (!isExiting) onNodeDragEnd(node.id) },
+                    onDragCancel = { if (!isExiting) onNodeDragCancel() },
+                    onExpandBadgeClick = { if (!isExiting) onExpandNode(node.id) },
                     onImageClick = onImageClick,
-                    onInterMapLinkTap = onInterMapLinkTap,
+                    onInterMapLinkTap = if (isExploreMode) null else onInterMapLinkTap,
                 )
             }
         }
@@ -1039,11 +1183,15 @@ fun CanvasViewport(
             val halfPillH = measuredPillSize?.height?.div(2f) ?: (13f * densityValue)
 
             androidx.compose.runtime.key("link_pill_${item.link.id}") {
+                val pillAlpha = minOf(
+                    nodeTransitionAlpha(item.link.fromNodeId),
+                    nodeTransitionAlpha(item.link.toNodeId),
+                )
                 Surface(
                     shape = if (hasLabel) RoundedCornerShape(10.dp) else CircleShape,
-                    color = extras.toolbarSurface.copy(alpha = 0.94f),
-                    border = BorderStroke(1.2.dp, linkColor),
-                    shadowElevation = 4.dp,
+                    color = extras.toolbarSurface.copy(alpha = 0.94f * pillAlpha),
+                    border = BorderStroke(1.2.dp, linkColor.copy(alpha = pillAlpha)),
+                    shadowElevation = 4.dp * pillAlpha,
                     modifier = Modifier
                         .zIndex(7f)
                         .offset {
@@ -1058,7 +1206,7 @@ fun CanvasViewport(
                             }
                         }
                         .minimumInteractiveComponentSize()
-                        .clickable { onLinkClick(item.link) }
+                        .clickable(enabled = !isExploreMode && pillAlpha > 0.25f) { onLinkClick(item.link) }
                         .testTag("link_pill_${item.link.id}"),
                 ) {
                     if (hasLabel) {

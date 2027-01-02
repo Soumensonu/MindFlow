@@ -646,4 +646,13 @@
     <string name="settings_account_sync_section">Multi-Device Cloud Sync</string>
     <string name="settings_account_oauth_section">OAuth Setup &amp; Diagnostics</string>
     <string name="settings_account_oauth_subtitle">Web Client ID, SHA-1 fingerprint &amp; optional token</string>
+    <string name="mode_explore">Explore</string>
+    <string name="explore_mode_title">Explore Mode</string>
+    <string name="explore_mode_tap_hint">Tap any node to reveal or fold its branches</string>
+    <string name="action_reveal_next">Reveal Next</string>
+    <string name="action_full_view">Full View</string>
+    <string name="action_expand_all">Expand All (Full View)</string>
+    <string name="action_exit_explore">Exit Explore</string>
+    <string name="cd_enter_explore_mode">Enter Explore Mode</string>
+    <string name="cd_node_collapse_action">Collapse branch</string>
 </resources>

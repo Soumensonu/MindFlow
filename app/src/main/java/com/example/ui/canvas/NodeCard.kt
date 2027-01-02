@@ -117,7 +117,11 @@ fun MindMapNodeCard(
     sumSummary: NodeMathSummary? = null,
     handDrawnStyle: Boolean = false,
     isLayoutLocked: Boolean = false,
+    isExploreMode: Boolean = false,
+    hasChildren: Boolean = false,
     hiddenDescendantCount: Int,
+    transitionAlpha: Float = 1f,
+    transitionScale: Float = 1f,
     imageStorage: ImageAttachmentStorage,
     onMeasuredSizeDp: (WorldSizeDp) -> Unit,
     onTap: () -> Unit,
@@ -230,7 +234,7 @@ fun MindMapNodeCard(
         isDimmedByPresentation -> 0.20f
         isDimmedBySearch && !isSelected && !isSearchHighlighted -> 0.32f
         else -> 1f
-    }
+    } * transitionAlpha.coerceIn(0f, 1f)
 
     Box(
         modifier = Modifier
@@ -249,8 +253,9 @@ fun MindMapNodeCard(
                 )
             }
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val combinedScale = scale * transitionScale.coerceIn(0.1f, 1.5f)
+                scaleX = combinedScale
+                scaleY = combinedScale
                 transformOrigin = TransformOrigin.Center
             }
             .alpha(finalAlpha),
@@ -358,7 +363,7 @@ fun MindMapNodeCard(
                 )
             }
             .then(
-                if (isSelected && !isLayoutLocked) {
+                if (isSelected && !isLayoutLocked && !isExploreMode) {
                     Modifier.pointerInput(node.id, true, false) {
                         detectDragGestures(
                             onDragEnd = { latestOnDragEnd() },
@@ -810,7 +815,7 @@ fun MindMapNodeCard(
             }
         }
 
-        // Collapse / Expand count badge (e.g., "+3") when node is collapsed
+        // Collapse / Expand count badge: "+N" when collapsed, "−" when expanded with children
         if (node.isCollapsed && hiddenDescendantCount > 0) {
             val badgeDescription = stringResource(R.string.cd_node_collapse_badge, hiddenDescendantCount)
             Surface(
@@ -832,6 +837,40 @@ fun MindMapNodeCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                 )
+            }
+        } else if (!node.isCollapsed && hasChildren && !isDimmedByPresentation && (!isLayoutLocked || isExploreMode)) {
+            val collapseCd = stringResource(R.string.cd_node_collapse_action)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .offset(x = 16.dp)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onExpandBadgeClick)
+                    .semantics { contentDescription = collapseCd }
+                    .testTag("collapse_minus_badge_${node.id}"),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
+                    border = BorderStroke(1.25.dp, backgroundColor.copy(alpha = 0.85f)),
+                    shadowElevation = 3.dp,
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(20.dp),
+                    ) {
+                        Text(
+                            text = "−",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                lineHeight = 13.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             }
         }
     }

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Functions
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
@@ -64,6 +66,7 @@ import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.SelfImprovement
 import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material3.AlertDialog
@@ -137,6 +140,7 @@ import com.example.ui.viewmodel.CanvasEvent
 import com.example.ui.viewmodel.CanvasViewModel
 import com.example.ui.viewmodel.MapSearchFilter
 import com.example.ui.viewmodel.MapViewMode
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
@@ -168,6 +172,7 @@ fun CanvasScreen(
     var panOffsetPx by remember { mutableStateOf(Offset.Zero) }
     var scale by remember { mutableFloatStateOf(1f) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var cameraAnimationJob by remember { mutableStateOf<Job?>(null) }
     var hasPerformedInitialFit by remember { mutableStateOf(false) }
 
     val measuredSizes = remember { mutableStateMapOf<Long, WorldSizeDp>() }
@@ -240,12 +245,13 @@ fun CanvasScreen(
     }
 
     BackHandler(
-        enabled = showStudyMode || uiState.isPresentationMode || uiState.isZenMode ||
-            uiState.isLinkMode || uiState.isMultiSelectMode || uiState.isSearchOpen
+        enabled = showStudyMode || uiState.isPresentationMode || uiState.isExploreMode ||
+            uiState.isZenMode || uiState.isLinkMode || uiState.isMultiSelectMode || uiState.isSearchOpen
     ) {
         when {
             showStudyMode -> showStudyMode = false
             uiState.isPresentationMode -> viewModel.exitPresentationMode()
+            uiState.isExploreMode -> viewModel.exitExploreMode()
             uiState.isZenMode -> viewModel.exitZenMode()
             uiState.isLinkMode -> viewModel.cancelLinkMode()
             uiState.isMultiSelectMode -> viewModel.clearSelection()
@@ -253,11 +259,17 @@ fun CanvasScreen(
         }
     }
 
+    fun cancelCameraAnimation() {
+        cameraAnimationJob?.cancel()
+        cameraAnimationJob = null
+    }
+
     fun animateTransformTo(targetPan: Offset, targetScale: Float) {
+        cancelCameraAnimation()
         val clampedScale = targetScale.coerceIn(MIN_ZOOM, MAX_ZOOM)
         val startPan = panOffsetPx
         val startScale = scale
-        scope.launch {
+        cameraAnimationJob = scope.launch {
             val progress = Animatable(0f)
             progress.animateTo(
                 targetValue = 1f,
@@ -378,7 +390,9 @@ fun CanvasScreen(
                     }
                 }
                 is CanvasEvent.CenterOnNode -> {
-                    val target = uiState.allNodes.firstOrNull { it.id == event.nodeId } ?: return@collect
+                    val target = uiState.visibleNodes.firstOrNull { it.id == event.nodeId }
+                        ?: uiState.allNodes.firstOrNull { it.id == event.nodeId }
+                        ?: return@collect
                     val targetZoom = max(scale, event.minZoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
                     animateTransformTo(
                         targetPan = Offset(-target.posX * density * targetZoom, -target.posY * density * targetZoom),
@@ -416,7 +430,7 @@ fun CanvasScreen(
                         }
                     }
 
-                    if (uiState.layoutType == MapLayoutType.MATRIX && !uiState.isPresentationMode) {
+                    if (uiState.layoutType == MapLayoutType.MATRIX && !uiState.isPresentationMode && !uiState.isExploreMode) {
                         MatrixLayoutView(
                             allNodes = uiState.allNodes,
                             selectedNodeId = uiState.selectedNodeId,
@@ -454,6 +468,8 @@ fun CanvasScreen(
                             handDrawnStyle = uiState.map?.handDrawnStyle ?: false,
                             animatedConnectors = uiState.map?.animatedConnectors ?: false,
                             isLayoutLocked = uiState.isLayoutLocked,
+                            isExploreMode = uiState.isExploreMode,
+                            nodeIdsWithChildren = uiState.nodeIdsWithChildren,
                             presentationFocusIds = presentationFocusIds,
                             hiddenCounts = uiState.hiddenCounts,
                             selectedNodeIds = uiState.selectedNodeIds,
@@ -471,7 +487,9 @@ fun CanvasScreen(
                             connectorStyle = uiState.connectorStyle,
                             imageStorage = imageStorage,
                             onViewportSizeChanged = { viewportSize = it },
+                            onUserCameraGesture = { cancelCameraAnimation() },
                             onPanZoom = { panDelta, zoomFactor, centroid ->
+                                cancelCameraAnimation()
                                 val oldScale = scale
                                 val newScale = (oldScale * zoomFactor).coerceIn(MIN_ZOOM, MAX_ZOOM)
                                 val effectiveZoom = newScale / oldScale
@@ -485,7 +503,7 @@ fun CanvasScreen(
                                 scale = newScale
                             },
                             onTapEmptyCanvas = {
-                                if (!uiState.isPresentationMode) viewModel.selectNode(null)
+                                if (!uiState.isPresentationMode && !uiState.isExploreMode) viewModel.selectNode(null)
                             },
                             onDoubleTapEmptyCanvas = { resetToRoot() },
                             onNodeMeasured = { nodeId, sizeDp ->
@@ -493,10 +511,13 @@ fun CanvasScreen(
                                 viewModel.updateMeasuredSize(nodeId, sizeDp)
                             },
                             onNodeTap = { nodeId ->
-                                if (!uiState.isPresentationMode) viewModel.selectNode(nodeId)
+                                when {
+                                    uiState.isExploreMode -> viewModel.onExploreNodeTap(nodeId)
+                                    !uiState.isPresentationMode -> viewModel.selectNode(nodeId)
+                                }
                             },
                             onNodeDoubleTap = { nodeId ->
-                                if (!uiState.isPresentationMode && !uiState.isLayoutLocked &&
+                                if (!uiState.isPresentationMode && !uiState.isExploreMode && !uiState.isLayoutLocked &&
                                     !uiState.isMultiSelectMode && !uiState.isLinkMode
                                 ) {
                                     viewModel.selectNode(nodeId)
@@ -504,24 +525,31 @@ fun CanvasScreen(
                                 }
                             },
                             onNodeLongPress = { nodeId ->
-                                if (!uiState.isPresentationMode && !uiState.isLayoutLocked && !uiState.isLinkMode) {
+                                if (!uiState.isPresentationMode && !uiState.isExploreMode && !uiState.isLayoutLocked && !uiState.isLinkMode) {
                                     viewModel.enterMultiSelectWith(nodeId)
                                 }
                             },
                             onNodeDragBy = { nodeId, dx, dy ->
-                                if (!uiState.isLayoutLocked) viewModel.onNodeDragBy(nodeId, dx, dy)
+                                if (!uiState.isLayoutLocked && !uiState.isExploreMode) viewModel.onNodeDragBy(nodeId, dx, dy)
                             },
                             onNodeDragEnd = { nodeId -> viewModel.onNodeDragEnd(nodeId) },
                             onNodeDragCancel = { viewModel.onNodeDragCancel() },
-                            onExpandNode = { nodeId -> viewModel.toggleCollapse(nodeId) },
-                            onLinkClick = { link -> if (!uiState.isLayoutLocked) editingLink = link },
+                            onExpandNode = { nodeId ->
+                                if (uiState.isExploreMode) viewModel.onExploreNodeTap(nodeId)
+                                else viewModel.toggleCollapse(nodeId)
+                            },
+                            onLinkClick = { link ->
+                                if (!uiState.isLayoutLocked && !uiState.isExploreMode) editingLink = link
+                            },
                             onImageClick = { path -> fullscreenImagePath = path },
                             onInterMapLinkTap = onJumpToMapNode,
                             onGroupLabelClick = { group ->
-                                editingGroup = group
-                                showGroupSheet = true
+                                if (!uiState.isExploreMode) {
+                                    editingGroup = group
+                                    showGroupSheet = true
+                                }
                             },
-                            ghostNodes = uiState.ghostNodes,
+                            ghostNodes = if (uiState.isExploreMode) emptyList() else uiState.ghostNodes,
                             onAcceptGhostNode = viewModel::acceptGhostNode,
                             onDismissGhostNode = viewModel::dismissGhostNode,
                         )
@@ -588,6 +616,22 @@ fun CanvasScreen(
                 onFitAll = { fitVisibleMap(uiState.visibleNodes, animated = true) },
                 onNext = { viewModel.stepPresentationSlide(1) },
                 onExit = viewModel::exitPresentationMode,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else if (uiState.isExploreMode) {
+            ExploreModeTopBanner(
+                revealedCount = uiState.exploreState.revealedCount,
+                totalCount = uiState.exploreState.totalCount,
+                onExit = viewModel::exitExploreMode,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+            ExploreModeBottomHud(
+                canStepPrev = uiState.exploreState.canStepPrev,
+                canRevealNext = uiState.exploreState.canRevealNext,
+                onPrev = viewModel::stepPrevExploreNode,
+                onRevealNext = viewModel::revealNextExploreNode,
+                onFullView = viewModel::expandAllAndFit,
+                onExit = viewModel::exitExploreMode,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         } else if (uiState.isZenMode) {
@@ -682,6 +726,8 @@ fun CanvasScreen(
                             },
                             onOpenFindReplace = viewModel::openSearchBar,
                             onEnterPresentation = viewModel::enterPresentationMode,
+                            onEnterExplore = viewModel::enterExploreMode,
+                            onFullView = viewModel::expandAllAndFit,
                             onEnterZenMode = viewModel::enterZenMode,
                             onEnterStudyMode = { showStudyMode = true },
                             hasSafetySnapshot = uiState.lastSnapshotMeta != null,
@@ -719,6 +765,7 @@ fun CanvasScreen(
         // Gesture hint when idle (not in Presentation/Zen)
         AnimatedVisibility(
             visible = !uiState.isPresentationMode &&
+                !uiState.isExploreMode &&
                 !uiState.isZenMode &&
                 uiState.viewMode == MapViewMode.CANVAS &&
                 uiState.layoutType != MapLayoutType.MATRIX &&
@@ -762,6 +809,7 @@ fun CanvasScreen(
         )
         AnimatedVisibility(
             visible = !uiState.isPresentationMode &&
+                !uiState.isExploreMode &&
                 uiState.viewMode == MapViewMode.CANVAS &&
                 uiState.layoutType != MapLayoutType.MATRIX,
             enter = fadeIn(),
@@ -784,9 +832,28 @@ fun CanvasScreen(
                     viewportSize = viewportSize,
                     onToggleExpanded = { showMiniMap = !showMiniMap },
                     onPanToWorldPoint = { wx, wy ->
+                        cancelCameraAnimation()
                         panOffsetPx = Offset(-wx * density * scale, -wy * density * scale)
                     },
                 )
+                if (uiState.allNodes.any { it.isCollapsed }) {
+                    SmallFloatingActionButton(
+                        onClick = viewModel::expandAllAndFit,
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f),
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("full_view_fab"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.OpenInFull,
+                            contentDescription = stringResource(R.string.action_full_view),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 SmallFloatingActionButton(
                     onClick = { fitVisibleMap(uiState.visibleNodes, animated = true) },
                     shape = CircleShape,
@@ -818,6 +885,7 @@ fun CanvasScreen(
         // Single-Select Contextual Bottom Toolbar
         val selectedSingle = if (
             !uiState.isPresentationMode &&
+            !uiState.isExploreMode &&
             uiState.viewMode == MapViewMode.CANVAS &&
             !uiState.isMultiSelectMode &&
             !uiState.isLinkMode
@@ -866,6 +934,7 @@ fun CanvasScreen(
         AnimatedVisibility(
             visible = uiState.ghostNodes.isNotEmpty() &&
                 !uiState.isPresentationMode &&
+                !uiState.isExploreMode &&
                 uiState.viewMode == MapViewMode.CANVAS,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
@@ -1504,6 +1573,8 @@ private fun CanvasUtilityBar(
     onOpenVisualGroups: () -> Unit,
     onOpenFindReplace: () -> Unit,
     onEnterPresentation: () -> Unit,
+    onEnterExplore: () -> Unit,
+    onFullView: () -> Unit,
     onEnterZenMode: () -> Unit,
     onEnterStudyMode: () -> Unit,
     hasSafetySnapshot: Boolean,
@@ -1567,6 +1638,19 @@ private fun CanvasUtilityBar(
                         else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(19.dp),
                     )
+                }
+                if (viewMode == MapViewMode.CANVAS) {
+                    IconButton(
+                        onClick = onEnterExplore,
+                        modifier = Modifier.testTag("explore_mode_toggle_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Explore,
+                            contentDescription = stringResource(R.string.cd_enter_explore_mode),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
                 if (viewMode == MapViewMode.CANVAS) {
                     IconButton(
@@ -1774,6 +1858,24 @@ private fun CanvasUtilityBar(
                                 overflowExpanded = false
                                 onToggleAnimatedConnectors()
                             },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_expand_all)) },
+                            leadingIcon = { Icon(Icons.Outlined.UnfoldMore, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onFullView()
+                            },
+                            modifier = Modifier.testTag("canvas_menu_full_view"),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.mode_explore)) },
+                            leadingIcon = { Icon(Icons.Outlined.Explore, contentDescription = null) },
+                            onClick = {
+                                overflowExpanded = false
+                                onEnterExplore()
+                            },
+                            modifier = Modifier.testTag("canvas_menu_explore"),
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.mode_presentation)) },

@@ -52,6 +52,9 @@ interface NodeDao {
     @Query("UPDATE nodes SET isCollapsed = :isCollapsed WHERE id = :nodeId")
     suspend fun updateCollapsed(nodeId: Long, isCollapsed: Boolean)
 
+    @Query("UPDATE nodes SET isCollapsed = 0 WHERE mapId = :mapId AND isCollapsed = 1")
+    suspend fun expandAllForMap(mapId: Long): Int
+
     @Query("DELETE FROM nodes WHERE id IN (:nodeIds)")
     suspend fun deleteNodesByIds(nodeIds: List<Long>)
 

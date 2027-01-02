@@ -790,10 +790,45 @@ class MindFlowRepository(
         }
     }
 
-    suspend fun toggleNodeCollapsed(mapId: Long, node: NodeEntity) {
-        database.withTransaction {
-            nodeDao.updateCollapsed(node.id, !node.isCollapsed)
+    suspend fun toggleNodeCollapsed(
+        mapId: Long,
+        node: NodeEntity,
+        layoutType: MapLayoutType? = null,
+        measuredSizesDp: Map<Long, WorldSizeDp> = emptyMap(),
+    ): Boolean {
+        return database.withTransaction {
+            val nextCollapsed = !node.isCollapsed
+            nodeDao.updateCollapsed(node.id, nextCollapsed)
+            if (layoutType != null) {
+                val updatedNodes = nodeDao.getNodesForMap(mapId)
+                val arranged = TreeLayoutEngine.arrange(updatedNodes, layoutType, measuredSizesDp)
+                if (arranged.isNotEmpty()) {
+                    nodeDao.updateNodes(arranged)
+                }
+            }
             touchMapAndNotify(mapId)
+            nextCollapsed
+        }
+    }
+
+    suspend fun expandAllNodes(
+        mapId: Long,
+        layoutType: MapLayoutType? = null,
+        measuredSizesDp: Map<Long, WorldSizeDp> = emptyMap(),
+    ): Int {
+        return database.withTransaction {
+            val expandedCount = nodeDao.expandAllForMap(mapId)
+            if (expandedCount > 0 && layoutType != null) {
+                val updatedNodes = nodeDao.getNodesForMap(mapId)
+                val arranged = TreeLayoutEngine.arrange(updatedNodes, layoutType, measuredSizesDp)
+                if (arranged.isNotEmpty()) {
+                    nodeDao.updateNodes(arranged)
+                }
+            }
+            if (expandedCount > 0) {
+                touchMapAndNotify(mapId)
+            }
+            expandedCount
         }
     }
 

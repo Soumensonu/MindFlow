@@ -26,6 +26,8 @@ import com.example.domain.content.NodeMathSummary
 import com.example.domain.content.NodeProgress
 import com.example.domain.content.NodeProgressCalculator
 import com.example.domain.content.NodeTagsCodec
+import com.example.domain.layout.ExploreRevealHelper
+import com.example.domain.layout.ExploreSessionState
 import com.example.domain.layout.MapLayoutType
 import com.example.domain.layout.NodeGeometry
 import com.example.domain.layout.WorldPoint
@@ -107,6 +109,8 @@ data class CanvasUiState(
     val isPresentationMode: Boolean = false,
     val presentationSlideIndex: Int = 0,
     val presentationSlides: List<Long> = emptyList(),
+    val isExploreMode: Boolean = false,
+    val exploreState: ExploreSessionState = ExploreSessionState(),
     val isZenMode: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -172,6 +176,8 @@ private data class CanvasControlState(
     val isLayoutLocked: Boolean = false,
     val isPresentationMode: Boolean = false,
     val presentationSlideIndex: Int = 0,
+    val isExploreMode: Boolean = false,
+    val exploreState: ExploreSessionState = ExploreSessionState(),
     val isZenMode: Boolean = false,
     val historyVersion: Int = 0,
     val lastSnapshotMeta: SafetySnapshotMeta? = null,
@@ -220,9 +226,23 @@ class CanvasViewModel(
         val (groups, allMaps, showDotGrid) = meta
         val layoutType = MapLayoutType.fromKey(map?.layoutType)
         val connectorStyle = ConnectorStyle.fromKey(map?.connectorStyle)
-        val visibleIds = NodeGeometry.computeVisibleNodeIds(nodes)
-        val visibleNodes = nodes.filter { it.id in visibleIds }
-        val hiddenCounts = NodeGeometry.computeHiddenDescendantCounts(nodes)
+        val reconciledExplore = if (control.isExploreMode) {
+            ExploreRevealHelper.reconcileWithNodes(control.exploreState, nodes)
+        } else {
+            control.exploreState
+        }
+        val (visibleNodes, hiddenCounts) = if (control.isExploreMode) {
+            val proj = ExploreRevealHelper.project(
+                allNodes = nodes,
+                revealedIds = reconciledExplore.revealedIds,
+                layoutType = layoutType,
+                measuredSizesDp = _measuredSizesDp.toMap(),
+            )
+            proj.visibleNodes to proj.hiddenCounts
+        } else {
+            val visibleIds = NodeGeometry.computeVisibleNodeIds(nodes)
+            nodes.filter { it.id in visibleIds } to NodeGeometry.computeHiddenDescendantCounts(nodes)
+        }
         val withChildren = nodes.mapNotNull { it.parentId }.toSet()
         val checklistByNodeId = checklistItems.groupBy { it.nodeId }
         val progressByNodeId = NodeProgressCalculator.compute(nodes, checklistByNodeId)
@@ -303,6 +323,8 @@ class CanvasViewModel(
             isPresentationMode = control.isPresentationMode,
             presentationSlideIndex = clampedSlide,
             presentationSlides = presentationSlides,
+            isExploreMode = control.isExploreMode,
+            exploreState = reconciledExplore,
             isZenMode = control.isZenMode,
             canUndo = undoManager.canUndo,
             canRedo = undoManager.canRedo,
@@ -935,11 +957,50 @@ class CanvasViewModel(
     }
 
     fun toggleCollapse(nodeId: Long) {
-        val node = uiState.value.allNodes.firstOrNull { it.id == nodeId } ?: return
-        if (node.id !in uiState.value.nodeIdsWithChildren) return
+        if (_controlState.value.isExploreMode) {
+            onExploreNodeTap(nodeId)
+            return
+        }
+        val state = uiState.value
+        val node = state.allNodes.firstOrNull { it.id == nodeId } ?: return
+        if (node.id !in state.nodeIdsWithChildren) return
+        recordUndoPoint()
+        val activeLayout = if (state.viewMode == MapViewMode.CANVAS) state.layoutType else null
+        viewModelScope.launch {
+            repository.toggleNodeCollapsed(
+                mapId = mapId,
+                node = node,
+                layoutType = activeLayout,
+                measuredSizesDp = _measuredSizesDp.toMap(),
+            )
+        }
+    }
+
+    /**
+     * Full View: expands all collapsed branches (or reveals all nodes in Explore Mode without
+     * modifying Room) and animates the camera to fit the entire map on screen.
+     */
+    fun expandAllAndFit() {
+        val state = uiState.value
+        if (state.isExploreMode) {
+            val nextExplore = ExploreRevealHelper.revealAll(state.exploreState, state.allNodes)
+            _controlState.update { it.copy(exploreState = nextExplore) }
+            _events.tryEmit(CanvasEvent.FitToScreen)
+            return
+        }
+        val hasCollapsed = state.allNodes.any { it.isCollapsed }
+        if (!hasCollapsed) {
+            _events.tryEmit(CanvasEvent.FitToScreen)
+            return
+        }
         recordUndoPoint()
         viewModelScope.launch {
-            repository.toggleNodeCollapsed(mapId, node)
+            repository.expandAllNodes(
+                mapId = mapId,
+                layoutType = state.layoutType,
+                measuredSizesDp = _measuredSizesDp.toMap(),
+            )
+            _events.tryEmit(CanvasEvent.FitToScreen)
         }
     }
 
@@ -1712,11 +1773,88 @@ class CanvasViewModel(
         }
     }
 
+    fun enterExploreMode() {
+        val nodes = uiState.value.allNodes
+        if (nodes.isEmpty()) return
+        val initial = ExploreRevealHelper.initialState(nodes)
+        _controlState.update {
+            it.copy(
+                viewMode = MapViewMode.CANVAS,
+                isExploreMode = true,
+                exploreState = initial,
+                isPresentationMode = false,
+                isZenMode = false,
+                isSearchOpen = false,
+                isMultiSelectMode = false,
+                linkSourceNodeId = null,
+                selectedNodeIds = emptySet(),
+            )
+        }
+        initial.focusedNodeId?.let { rootId ->
+            viewModelScope.launch {
+                delay(60)
+                _events.tryEmit(CanvasEvent.CenterOnNode(nodeId = rootId, minZoom = 1.0f))
+            }
+        }
+    }
+
+    fun exitExploreMode() {
+        _controlState.update {
+            it.copy(
+                isExploreMode = false,
+                exploreState = ExploreSessionState(),
+            )
+        }
+        _events.tryEmit(CanvasEvent.FitToScreen)
+    }
+
+    fun onExploreNodeTap(nodeId: Long) {
+        val state = uiState.value
+        if (!state.isExploreMode) return
+        val next = ExploreRevealHelper.toggleNodeChildren(state.exploreState, nodeId, state.allNodes)
+        _controlState.update { it.copy(exploreState = next) }
+        next.focusedNodeId?.let { focusId ->
+            viewModelScope.launch {
+                delay(70)
+                _events.tryEmit(CanvasEvent.CenterOnNode(nodeId = focusId, minZoom = 0.85f))
+            }
+        }
+    }
+
+    fun revealNextExploreNode() {
+        val state = uiState.value
+        if (!state.isExploreMode) return
+        val next = ExploreRevealHelper.revealNext(state.exploreState, state.allNodes)
+        if (next == state.exploreState) return
+        _controlState.update { it.copy(exploreState = next) }
+        next.focusedNodeId?.let { focusId ->
+            viewModelScope.launch {
+                delay(70)
+                _events.tryEmit(CanvasEvent.CenterOnNode(nodeId = focusId, minZoom = 0.9f))
+            }
+        }
+    }
+
+    fun stepPrevExploreNode() {
+        val state = uiState.value
+        if (!state.isExploreMode) return
+        val prev = ExploreRevealHelper.stepPrevious(state.exploreState)
+        if (prev == state.exploreState) return
+        _controlState.update { it.copy(exploreState = prev) }
+        prev.focusedNodeId?.let { focusId ->
+            viewModelScope.launch {
+                delay(70)
+                _events.tryEmit(CanvasEvent.CenterOnNode(nodeId = focusId, minZoom = 0.9f))
+            }
+        }
+    }
+
     fun enterZenMode() {
         _controlState.update {
             it.copy(
                 isZenMode = true,
                 isPresentationMode = false,
+                isExploreMode = false,
                 isSearchOpen = false,
                 isMultiSelectMode = false,
             )
